@@ -1639,6 +1639,7 @@ fn dispatch_message<B: SystemBackend + 'static>(
         ([44, 34], _) => vec![routing_mpls::handle_bgp_connections(msg, cmd, engine)],
         ([44, 33], _) => vec![routing_mpls::handle_bgp_sessions(msg, cmd, engine)],
         ([44, 44], _) => vec![routing_mpls::handle_bgp_vpn(msg, cmd, engine)],
+        ([44, 80], STD_LIST) => vec![routing_mpls::handle_routing_filter_chains(msg, engine)],
         ([44, 81], _) => vec![routing_mpls::handle_routing_filter_rules(msg, cmd, engine)],
         ([44, 20], _) => vec![windows::handle_routing_tables(session, msg, cmd, engine)],
         ([44, 18], _) => vec![windows::handle_routing_rules(session, msg, cmd, engine)],
@@ -5543,6 +5544,36 @@ fn handle_gui_transfer<B: SystemBackend>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn routing_filter_chain_dropdown_lists_rule_and_bgp_chains() {
+        let engine = Arc::new(Mutex::new(Engine::new(openros_sys::MockBackend::new())));
+        {
+            let mut g = engine.lock().unwrap();
+            let mut rule = BTreeMap::new();
+            rule.insert("chain".to_string(), "RTBH-IN".to_string());
+            rule.insert("rule".to_string(), "set blackhole yes; accept;".to_string());
+            g.add_generic_entry("routing/filter/rule", rule).unwrap();
+            let mut conn = BTreeMap::new();
+            conn.insert("name".to_string(), "peer1".to_string());
+            conn.insert("input-filter".to_string(), "RTBH-IN".to_string());
+            conn.insert("output-filter".to_string(), "export-out".to_string());
+            g.add_generic_entry("routing/bgp/connection", conn).unwrap();
+        }
+        let mut session = SessionState::new("admin".into());
+        let mut req = M2Message::new();
+        req.add_u32_array(SYS_TO, vec![44, 80]);
+        req.add_u32(SYS_CMD, STD_LIST);
+        let rep = dispatch_message(&mut session, &req, &engine);
+        let mut names = Vec::new();
+        for (_, v) in &rep[0].fields {
+            if let crate::m2::M2Value::MsgArray(arr) = v {
+                names.extend(arr.iter().filter_map(|m| m.get_text(STD_NAME)));
+            }
+        }
+        names.sort();
+        assert_eq!(names, vec!["RTBH-IN".to_string(), "export-out".to_string()]);
+    }
 
     #[test]
     fn route_kind_matches_winbox_protocol_letters() {

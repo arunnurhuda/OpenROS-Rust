@@ -1180,6 +1180,28 @@ pub(crate) fn handle_bgp_vpn<B: SystemBackend>(
 // 6. Routing Filter Rules ([44, 81]) — Full CRUD + FRR Sync
 // ============================================================================
 
+/// Routing Filter chain names (`[44, 80]`): feeds the Input/Output Filter dropdowns of BGP
+/// connections and templates. Chains come from filter rules and from BGP references.
+pub(crate) fn handle_routing_filter_chains<B: SystemBackend>(
+    msg: &M2Message,
+    engine: &Arc<Mutex<Engine<B>>>,
+) -> M2Message {
+    let cfg = {
+        let g = engine.lock().expect("engine mutex poisoned");
+        openros_routing::routing_config_from_tables(&g.backend().snapshot().generic_tables)
+    };
+    let objs = openros_routing::configured_chain_names(&cfg)
+        .into_iter()
+        .map(|name| {
+            let mut o = M2Message::new();
+            o.add_u32(STD_ID, stable_obj_id(&name));
+            o.add_string(STD_NAME, &name);
+            o
+        })
+        .collect();
+    list_reply(msg, objs)
+}
+
 pub(crate) fn handle_routing_filter_rules<B: SystemBackend>(
     msg: &M2Message,
     cmd: u32,

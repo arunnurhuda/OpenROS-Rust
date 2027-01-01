@@ -181,6 +181,29 @@ pub fn render_dnsmasq_config(state: &StateSnapshot) -> String {
     lines.join("\n")
 }
 
+/// Classify a netlink route protocol number (`rtm_protocol`) as `(label, dynamic)`.
+///
+/// Routes that OpenROS installs itself use `boot` (and `static`); everything a daemon or the
+/// kernel installs (BIRD/BGP, DHCP, connected, OSPF, ...) is dynamic, like in RouterOS.
+/// BIRD (protocol 12) is only configured for BGP, so it is reported as `bgp`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn classify_route_protocol(proto: u8) -> (&'static str, bool) {
+    match proto {
+        0 | 3 | 4 => ("static", false), // unspec, boot, static
+        1 => ("redirect", true),
+        2 => ("connect", true), // kernel
+        9 => ("ra", true),
+        12 | 186 => ("bgp", true), // bird, bgp
+        16 => ("dhcp", true),
+        42 => ("babel", true),
+        187 => ("isis", true),
+        188 => ("ospf", true),
+        189 => ("rip", true),
+        192 => ("eigrp", true),
+        _ => ("dynamic", true),
+    }
+}
+
 /// Merge saved IPv4 address records with the addresses currently present in the kernel.
 ///
 /// `kernel_addrs` holds `(interface, cidr, peer)` tuples. Saved records keep their order and
@@ -260,7 +283,7 @@ pub mod native {
         InfoData, InfoKind, InfoVrf, LinkAttribute, LinkFlag, LinkInfo,
     };
     use netlink_packet_route::neighbour::{NeighbourAttribute, NeighbourState};
-    use netlink_packet_route::route::{RouteAddress, RouteAttribute, RouteProtocol};
+    use netlink_packet_route::route::{RouteAddress, RouteAttribute};
     use rtnetlink::{Handle, IpVersion, new_connection};
     use tokio::runtime::Runtime;
 
@@ -793,8 +816,8 @@ pub mod native {
                         continue;
                     }
                     let dst = format!("{dst_ip}/{}", msg.header.destination_prefix_length);
-                    let dynamic = msg.header.protocol == RouteProtocol::Kernel
-                        || msg.header.protocol == RouteProtocol::Dhcp;
+                    let (protocol, dynamic) =
+                        super::classify_route_protocol(u8::from(msg.header.protocol));
                     if gateway.is_empty() && !oif_name.is_empty() {
                         gateway = oif_name.clone();
                     }
@@ -806,6 +829,7 @@ pub mod native {
                         distance: priority.min(255) as u8,
                         blackhole: false,
                         dynamic,
+                        protocol: protocol.to_string(),
                         disabled: false,
                         comment: String::new(),
                     });
@@ -4405,6 +4429,20 @@ mod tests {
         let ids: std::collections::BTreeSet<_> = merged.iter().map(|r| r.id.as_str()).collect();
         assert_eq!(ids.len(), 3, "ids must be unique: {merged:?}");
         assert_eq!(merged[0].id, "*D1", "first saved id is preserved");
+    }
+
+    #[test]
+    fn route_protocols_are_classified_like_routeros() {
+        // Routes installed by OpenROS (boot/static) are static; daemon/kernel routes are dynamic.
+        assert_eq!(classify_route_protocol(3), ("static", false));
+        assert_eq!(classify_route_protocol(4), ("static", false));
+        assert_eq!(classify_route_protocol(2), ("connect", true));
+        assert_eq!(classify_route_protocol(16), ("dhcp", true));
+        // BIRD (12) only runs BGP in OpenROS, and 186 is the registered BGP protocol number.
+        assert_eq!(classify_route_protocol(12), ("bgp", true));
+        assert_eq!(classify_route_protocol(186), ("bgp", true));
+        assert_eq!(classify_route_protocol(188), ("ospf", true));
+        assert_eq!(classify_route_protocol(200), ("dynamic", true));
     }
 
     #[test]

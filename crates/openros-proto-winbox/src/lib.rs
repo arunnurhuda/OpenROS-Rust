@@ -4356,6 +4356,24 @@ fn extract_addr_msg_v4(m: &M2Message) -> Option<(String, Option<u8>)> {
     None
 }
 
+/// WinBox route kind (`0x112`) for a route. WinBox derives the protocol letter of the flags
+/// column from it: 1 = none, 2 = connect (`C`), 3 = static (`S`), 4 = RIP (`r`),
+/// 6 = OSPF (`o`), 8 = BGP (`b`), 10 = DHCP (`d`).
+pub(crate) fn route_kind_code(protocol: &str, dynamic: bool) -> u32 {
+    match protocol {
+        "connect" => 2,
+        "static" => 3,
+        "rip" => 4,
+        "ospf" => 6,
+        "bgp" => 8,
+        "dhcp" => 10,
+        // Dynamic route of an origin WinBox has no letter for: plain dynamic.
+        _ if dynamic => 1,
+        // Routes configured through OpenROS carry no protocol label.
+        _ => 3,
+    }
+}
+
 fn handle_ip_routes<B: SystemBackend>(
     session: &SessionState,
     msg: &M2Message,
@@ -4367,7 +4385,7 @@ fn handle_ip_routes<B: SystemBackend>(
         o.add_u32(STD_ID, stable_obj_id(&r.id));
         o.add_u32(0x81, 2); // rtype = 2 (IPv4 route)
         o.add_u32(0x22, if r.disabled { 0 } else { 4 }); // active
-        o.add_u32(0x112, if r.dynamic { 2 } else { 3 }); // kind: 2=connected, 3=static
+        o.add_u32(0x112, route_kind_code(&r.protocol, r.dynamic));
         o.add_u32(0x29, 1); // AFI = ip
         o.add_u32(0x4F, 1); // Routing Table = main (id=1)
         o.add_u32(0x10C, 30); // scope
@@ -5525,6 +5543,21 @@ fn handle_gui_transfer<B: SystemBackend>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn route_kind_matches_winbox_protocol_letters() {
+        assert_eq!(route_kind_code("bgp", true), 8);
+        assert_eq!(route_kind_code("connect", true), 2);
+        assert_eq!(route_kind_code("dhcp", true), 10);
+        assert_eq!(route_kind_code("ospf", true), 6);
+        assert_eq!(route_kind_code("rip", true), 4);
+        assert_eq!(route_kind_code("static", false), 3);
+        // Routes configured through OpenROS have no protocol label and stay static.
+        assert_eq!(route_kind_code("", false), 3);
+        // Unknown dynamic origins are plain dynamic, not "connected".
+        assert_eq!(route_kind_code("dynamic", true), 1);
+    }
+
     use crate::ecsrp5::{
         ec_add, ec_mul, ec_neg, gen_stream_keys, generator_g, lift_x, password_validator_priv,
         redp1, to_montgomery,

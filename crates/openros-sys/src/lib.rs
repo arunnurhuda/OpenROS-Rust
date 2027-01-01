@@ -88,6 +88,10 @@ pub struct RouteRecord {
     pub blackhole: bool,
     #[serde(default)]
     pub dynamic: bool,
+    /// Origin of a kernel route as a RouterOS-style label (`bgp`, `connect`, `dhcp`, ...).
+    /// Empty for routes configured through OpenROS.
+    #[serde(default)]
+    pub protocol: String,
     pub disabled: bool,
     pub comment: String,
 }
@@ -3497,6 +3501,7 @@ impl SystemBackend for MockBackend {
             distance,
             blackhole: is_blackhole,
             dynamic: false,
+            protocol: String::new(),
             disabled: false,
             comment,
         });

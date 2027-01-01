@@ -1395,11 +1395,12 @@ pub fn handle_http_request<B: SystemBackend + 'static>(
         } else {
             "# OpenROS-Rust custom BIRD 3 configuration (preserved across reloads)\n".into()
         };
-        let st = if live {
+        let mut st = if live {
             openros_routing::live_bird_status()
         } else {
             openros_routing::BirdStatus::default()
         };
+        openros_routing::humanize_session_filters(&mut st.sessions, &cfg);
         return HttpResponse::json(
             200,
             "OK",

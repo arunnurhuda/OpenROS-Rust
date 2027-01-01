@@ -818,7 +818,12 @@ pub mod native {
                     let dst = format!("{dst_ip}/{}", msg.header.destination_prefix_length);
                     let (protocol, dynamic) =
                         super::classify_route_protocol(u8::from(msg.header.protocol));
-                    if gateway.is_empty() && !oif_name.is_empty() {
+                    // Blackhole routes (e.g. RTBH installed by BIRD) have no gateway or interface.
+                    let blackhole =
+                        msg.header.kind == netlink_packet_route::route::RouteType::BlackHole;
+                    if blackhole {
+                        gateway = "blackhole".to_string();
+                    } else if gateway.is_empty() && !oif_name.is_empty() {
                         gateway = oif_name.clone();
                     }
                     out.push(RouteRecord {
@@ -827,7 +832,7 @@ pub mod native {
                         gateway,
                         interface: oif_name,
                         distance: priority.min(255) as u8,
-                        blackhole: false,
+                        blackhole,
                         dynamic,
                         protocol: protocol.to_string(),
                         disabled: false,

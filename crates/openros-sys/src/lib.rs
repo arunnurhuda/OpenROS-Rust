@@ -6,7 +6,9 @@
 //! - Future alternative OS backends (e.g., FreeBSD) without touching the engine.
 
 pub mod ethtool_sfp;
+pub mod i2c;
 pub mod linux;
+pub mod wwan;
 
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr};

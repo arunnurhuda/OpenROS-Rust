@@ -151,9 +151,10 @@ done
 bundle_bin_with_libs() {
     local bin_path="$1"
     local dst_path="$2"
+    mkdir -p "$(dirname "$dst_path")"
     cp -L "$bin_path" "$dst_path"
     chmod +x "$dst_path"
-    for lib in $(ldd "$bin_path" | awk '{for(i=1;i<=NF;i++) if($i ~ /^\//) print $i}'); do
+    for lib in $({ ldd "$bin_path" 2>/dev/null || true; } | awk '{for(i=1;i<=NF;i++) if($i ~ /^\//) print $i}'); do
         if [ -f "$lib" ]; then
             mkdir -p "$ROOTFS_DIR$(dirname "$lib")"
             cp -L "$lib" "$ROOTFS_DIR$lib"
@@ -164,6 +165,25 @@ bundle_bin_with_libs() {
         cp -L /lib64/ld-linux-x86-64.so.2 "$ROOTFS_DIR/lib64/ld-linux-x86-64.so.2"
     fi
 }
+
+# Optionally bundle 4G/5G WWAN modem control tools (QMI / MBIM / usb_modeswitch) if installed on build host
+for pair in \
+    "qmicli:/usr/bin/qmicli" \
+    "qmi-network:/usr/bin/qmi-network" \
+    "mbimcli:/usr/bin/mbimcli" \
+    "mbim-network:/usr/bin/mbim-network" \
+    "usb_modeswitch:/usr/sbin/usb_modeswitch"; do
+    cmd="${pair%%:*}"
+    dst="${pair#*:}"
+    if p="$(command -v "$cmd" 2>/dev/null || true)" && [ -n "$p" ] && [ -x "$p" ]; then
+        bundle_bin_with_libs "$p" "$ROOTFS_DIR$dst"
+    fi
+done
+for proxy in /usr/libexec/qmi-proxy /usr/libexec/mbim-proxy /usr/lib/libqmi/qmi-proxy /usr/lib/libmbim/mbim-proxy; do
+    if [ -x "$proxy" ]; then
+        bundle_bin_with_libs "$proxy" "$ROOTFS_DIR$proxy"
+    fi
+done
 
 # Bundle nftables (nft + required shared libraries) for live kernel firewall & NAT
 if command -v nft >/dev/null 2>&1; then
@@ -683,125 +703,12 @@ exec /bin/openrosd cli
 EOF
 chmod +x "$ROOTFS_DIR/bin/openrosd-ssh-shell"
 
-# Tiny static musl L2 RoMON raw-frame transmitter (/sbin/openros-romon-tx <iface>)
-# Reads raw Ethernet frame (EtherType 0x88BF) from stdin and transmits on <iface>.
-if command -v musl-gcc >/dev/null 2>&1 || command -v gcc >/dev/null 2>&1; then
-    ROMON_CC="gcc"
-    ROMON_FLAGS="-O2"
-    if command -v musl-gcc >/dev/null 2>&1; then
-        ROMON_CC="musl-gcc"
-        ROMON_FLAGS="-O2 -static"
-    fi
-    cat > /tmp/openros-romon-tx.c <<'CEOF'
-#include <arpa/inet.h>
-#include <net/if.h>
-#include <netpacket/packet.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <string.h>
-#include <sys/socket.h>
-#include <unistd.h>
-
-int main(int argc, char **argv) {
-    if (argc < 2) return 2;
-    unsigned int ifidx = if_nametoindex(argv[1]);
-    if (ifidx == 0) return 3;
-    uint8_t buf[2048];
-    ssize_t n = read(0, buf, sizeof(buf));
-    if (n < 14) return 4;
-    int fd = socket(AF_PACKET, SOCK_RAW, htons(0x88BF));
-    if (fd < 0) return 5;
-    struct sockaddr_ll sll;
-    memset(&sll, 0, sizeof(sll));
-    sll.sll_family = AF_PACKET;
-    sll.sll_ifindex = (int)ifidx;
-    sll.sll_protocol = htons(0x88BF);
-    sll.sll_halen = 6;
-    memcpy(sll.sll_addr, buf, 6);
-    ssize_t sent = sendto(fd, buf, (size_t)n, 0, (struct sockaddr *)&sll, sizeof(sll));
-    close(fd);
-    return (sent == n) ? 0 : 6;
-}
-CEOF
-    if $ROMON_CC $ROMON_FLAGS /tmp/openros-romon-tx.c -o "$ROOTFS_DIR/sbin/openros-romon-tx"; then
-        chmod 755 "$ROOTFS_DIR/sbin/openros-romon-tx"
-        strip "$ROOTFS_DIR/sbin/openros-romon-tx" 2>/dev/null || true
-    fi
-    rm -f /tmp/openros-romon-tx.c
-
-    # Tiny static musl L2 RoMON raw-frame receiver (/sbin/openros-romon-rx <iface>)
-    # Binds AF_PACKET SOCK_RAW htons(0x88BF) to <iface>, joins multicast 01:80:C2:00:88:BF,
-    # and writes unbuffered [u16_be len][raw_ethernet_frame] records to stdout.
-    cat > /tmp/openros-romon-rx.c <<'CEOF'
-#include <arpa/inet.h>
-#include <net/if.h>
-#include <netpacket/packet.h>
-#include <stdint.h>
-#include <string.h>
-#include <sys/socket.h>
-#include <unistd.h>
-
-#ifndef SOL_PACKET
-#define SOL_PACKET 263
-#endif
-#ifndef PACKET_ADD_MEMBERSHIP
-#define PACKET_ADD_MEMBERSHIP 1
-#endif
-#ifndef PACKET_MR_MULTICAST
-#define PACKET_MR_MULTICAST 0
-#endif
-
-int main(int argc, char **argv) {
-    if (argc < 2) return 2;
-    unsigned int ifidx = if_nametoindex(argv[1]);
-    if (ifidx == 0) return 3;
-    int fd = socket(AF_PACKET, SOCK_RAW, htons(0x88BF));
-    if (fd < 0) return 4;
-    struct sockaddr_ll sll;
-    memset(&sll, 0, sizeof(sll));
-    sll.sll_family = AF_PACKET;
-    sll.sll_ifindex = (int)ifidx;
-    sll.sll_protocol = htons(0x88BF);
-    if (bind(fd, (struct sockaddr *)&sll, sizeof(sll)) < 0) {
-        close(fd);
-        return 5;
-    }
-    struct packet_mreq mreq;
-    memset(&mreq, 0, sizeof(mreq));
-    mreq.mr_ifindex = (int)ifidx;
-    mreq.mr_type = PACKET_MR_MULTICAST;
-    mreq.mr_alen = 6;
-    uint8_t mcast[6] = {0x01, 0x80, 0xC2, 0x00, 0x88, 0xBF};
-    memcpy(mreq.mr_address, mcast, 6);
-    setsockopt(fd, SOL_PACKET, PACKET_ADD_MEMBERSHIP, &mreq, sizeof(mreq));
-
-    uint8_t buf[2048];
-    for (;;) {
-        ssize_t n = recv(fd, buf + 2, sizeof(buf) - 2, 0);
-        if (n <= 0) break;
-        if (n > 2046) continue;
-        buf[0] = (uint8_t)((n >> 8) & 0xFF);
-        buf[1] = (uint8_t)(n & 0xFF);
-        size_t total = (size_t)n + 2;
-        size_t off = 0;
-        while (off < total) {
-            ssize_t w = write(1, buf + off, total - off);
-            if (w <= 0) {
-                close(fd);
-                return 0;
-            }
-            off += (size_t)w;
-        }
-    }
-    close(fd);
-    return 0;
-}
-CEOF
-    if $ROMON_CC $ROMON_FLAGS /tmp/openros-romon-rx.c -o "$ROOTFS_DIR/sbin/openros-romon-rx"; then
-        chmod 755 "$ROOTFS_DIR/sbin/openros-romon-rx"
-        strip "$ROOTFS_DIR/sbin/openros-romon-rx" 2>/dev/null || true
-    fi
-    rm -f /tmp/openros-romon-rx.c
+# Build static native L2/L3 raw-socket & packet-capture helpers into /sbin
+# (openros-romon-tx, openros-romon-rx, openros-torch-cap, openros-rawio).
+# Uses FTLC as default compiler with automatic fallback via native/build-ftlc.sh.
+if [ -f "$ROOT/native/build-ftlc.sh" ]; then
+    log "Building native static helpers into $ROOTFS_DIR/sbin via native/build-ftlc.sh..."
+    bash "$ROOT/native/build-ftlc.sh" "$ROOTFS_DIR/sbin"
 fi
 ln -sf /rw/files "$ROOTFS_DIR/files"
 

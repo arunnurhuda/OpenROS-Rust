@@ -2497,6 +2497,8 @@ pub fn handle_http_request<B: SystemBackend + 'static>(
                             | "release"
                             | "force-update"
                             | "send"
+                            | "fcc-unlock"
+                            | "m2-power-on"
                     )
             });
             if is_mutating_segment {

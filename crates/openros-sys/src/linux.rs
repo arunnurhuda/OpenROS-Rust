@@ -181,6 +181,71 @@ pub fn render_dnsmasq_config(state: &StateSnapshot) -> String {
     lines.join("\n")
 }
 
+/// Merge saved IPv4 address records with the addresses currently present in the kernel.
+///
+/// `kernel_addrs` holds `(interface, cidr, peer)` tuples. Saved records keep their order and
+/// are listed when present in the kernel or disabled; kernel-only addresses are appended as
+/// dynamic. Every returned record has a unique `id`: WinBox keys rows by id, so two records
+/// sharing one id would show up as a single row.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn merge_ipv4_records(
+    shadow_addrs: &[crate::IpAddressRecord],
+    kernel_addrs: Vec<(String, String, Option<String>)>,
+) -> Vec<crate::IpAddressRecord> {
+    use std::collections::BTreeSet;
+
+    let mut out: Vec<crate::IpAddressRecord> = Vec::new();
+    let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut used_ids: BTreeSet<String> = BTreeSet::new();
+    let mut dyn_idx = 1u64;
+
+    // Next free `*D<n>` id that is not used by any record listed so far.
+    let mut next_dyn_id = |used: &mut BTreeSet<String>| -> String {
+        loop {
+            let cand = format!("*D{dyn_idx:X}");
+            dyn_idx += 1;
+            if used.insert(cand.clone()) {
+                return cand;
+            }
+        }
+    };
+
+    // Keep saved/configured addresses in their stable order first
+    for s in shadow_addrs {
+        let present = kernel_addrs
+            .iter()
+            .any(|(iface, cidr, _)| iface == &s.interface && cidr == &s.address);
+        if present || s.disabled {
+            seen.insert((s.interface.clone(), s.address.clone()));
+            let mut rec = s.clone();
+            if rec.network.is_empty() {
+                rec.network = crate::compute_ipv4_network(&rec.address);
+            }
+            if rec.id.is_empty() || !used_ids.insert(rec.id.clone()) {
+                rec.id = next_dyn_id(&mut used_ids);
+            }
+            out.push(rec);
+        }
+    }
+
+    // Append any kernel addresses not in shadow (e.g. DHCP or pre-existing)
+    for (iface, cidr, peer) in kernel_addrs {
+        if seen.insert((iface.clone(), cidr.clone())) {
+            let net = peer.unwrap_or_else(|| crate::compute_ipv4_network(&cidr));
+            out.push(crate::IpAddressRecord {
+                id: next_dyn_id(&mut used_ids),
+                address: cidr,
+                network: net,
+                interface: iface,
+                dynamic: true,
+                disabled: false,
+                comment: String::new(),
+            });
+        }
+    }
+    out
+}
+
 #[cfg(target_os = "linux")]
 pub mod native {
     use std::collections::{BTreeMap, BTreeSet};
@@ -205,7 +270,7 @@ pub mod native {
         DnsSettings, DnsStaticRecord, FirewallRuleRecord, InterfaceListMemberRecord,
         InterfaceListRecord, InterfaceRecord, IpAddressRecord, IpPoolRecord, Ipv6AddressRecord,
         Ipv6RouteRecord, MockBackend, ResourceSnapshot, RouteRecord, StateSnapshot, SystemBackend,
-        VlanRecord, VlanUpdate, VrfRecord, compute_ipv4_network, expand_vlan_ids,
+        VlanRecord, VlanUpdate, VrfRecord, expand_vlan_ids,
     };
 
     use super::{deterministic_port_names, parse_proc_meminfo, parse_proc_uptime};
@@ -1650,43 +1715,7 @@ pub mod native {
                 return shadow_addrs;
             };
 
-            let mut out = Vec::new();
-            let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
-            let mut dyn_idx = 1u64;
-
-            // Keep saved/configured addresses in their stable order first
-            for s in &shadow_addrs {
-                let key = (s.interface.clone(), s.address.clone());
-                let present = kernel_addrs
-                    .iter()
-                    .any(|(iface, cidr, _)| iface == &s.interface && cidr == &s.address);
-                if present || s.disabled {
-                    seen.insert(key);
-                    let mut rec = s.clone();
-                    if rec.network.is_empty() {
-                        rec.network = compute_ipv4_network(&rec.address);
-                    }
-                    out.push(rec);
-                }
-            }
-
-            // Append any kernel addresses not in shadow (e.g. DHCP or pre-existing)
-            for (iface, cidr, peer) in kernel_addrs {
-                if seen.insert((iface.clone(), cidr.clone())) {
-                    let net = peer.unwrap_or_else(|| compute_ipv4_network(&cidr));
-                    out.push(IpAddressRecord {
-                        id: format!("*D{dyn_idx:X}"),
-                        address: cidr,
-                        network: net,
-                        interface: iface,
-                        dynamic: true,
-                        disabled: false,
-                        comment: String::new(),
-                    });
-                    dyn_idx += 1;
-                }
-            }
-            out
+            super::merge_ipv4_records(&shadow_addrs, kernel_addrs)
         }
 
         fn add_address(
@@ -4345,6 +4374,68 @@ exit 0
 mod tests {
     use super::*;
     use crate::{MockBackend, SystemBackend};
+
+    fn addr_rec(id: &str, address: &str, dynamic: bool) -> crate::IpAddressRecord {
+        crate::IpAddressRecord {
+            id: id.into(),
+            address: address.into(),
+            network: String::new(),
+            interface: "ether1".into(),
+            dynamic,
+            disabled: false,
+            comment: String::new(),
+        }
+    }
+
+    #[test]
+    fn merged_ipv4_records_have_unique_ids() {
+        // A saved record that kept a `*D1` id (persisted dynamic address) and a new
+        // kernel-only address must not both end up as `*D1`.
+        let shadow = vec![
+            addr_rec("*D1", "198.51.100.10/32", true),
+            addr_rec("*D1", "203.0.113.0/24", false),
+        ];
+        let kernel = vec![
+            ("ether1".to_string(), "198.51.100.10/32".to_string(), None),
+            ("ether1".to_string(), "203.0.113.0/24".to_string(), None),
+            ("ether1".to_string(), "192.0.2.1/32".to_string(), None),
+        ];
+        let merged = merge_ipv4_records(&shadow, kernel);
+        assert_eq!(merged.len(), 3);
+        let ids: std::collections::BTreeSet<_> = merged.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids.len(), 3, "ids must be unique: {merged:?}");
+        assert_eq!(merged[0].id, "*D1", "first saved id is preserved");
+    }
+
+    #[test]
+    fn merged_ipv4_records_keep_p2p_32_with_peer() {
+        let shadow = vec![];
+        let kernel = vec![(
+            "ether1".to_string(),
+            "198.51.100.10/32".to_string(),
+            Some("198.51.100.1".to_string()),
+        )];
+        let merged = merge_ipv4_records(&shadow, kernel);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].network, "198.51.100.1");
+        assert!(merged[0].dynamic);
+    }
+
+    #[test]
+    fn merged_ipv4_records_fill_empty_ids_and_skip_absent_enabled() {
+        let mut gone = addr_rec("*5", "10.0.0.1/24", false);
+        gone.network = String::new();
+        let shadow = vec![addr_rec("", "10.1.0.1/24", false), gone];
+        let kernel = vec![("ether1".to_string(), "10.1.0.1/24".to_string(), None)];
+        let merged = merge_ipv4_records(&shadow, kernel);
+        assert_eq!(
+            merged.len(),
+            1,
+            "enabled record missing from kernel is hidden"
+        );
+        assert!(!merged[0].id.is_empty());
+        assert_eq!(merged[0].network, "10.1.0.0");
+    }
 
     #[test]
     fn parses_proc_meminfo_and_uptime() {

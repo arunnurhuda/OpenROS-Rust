@@ -10011,6 +10011,10 @@ impl<B: SystemBackend> Engine<B> {
                 if name.is_empty() {
                     return Err("secret name cannot be empty".into());
                 }
+                validate_chap_secrets_field("name", &name)?;
+                if let Some(pw) = kv.get("password") {
+                    validate_chap_secrets_field("password", pw)?;
+                }
                 let service = kv.get("service").cloned().unwrap_or_else(|| "any".into());
                 validate_ppp_service(&service)?;
                 let profile = kv
@@ -10048,6 +10052,12 @@ impl<B: SystemBackend> Engine<B> {
                 let pools = self.backend.list_pools();
                 let mut updates = kv.clone();
                 updates.remove("numbers");
+                if let Some(name) = updates.get("name") {
+                    validate_chap_secrets_field("name", name)?;
+                }
+                if let Some(pw) = updates.get("password") {
+                    validate_chap_secrets_field("password", pw)?;
+                }
                 if let Some(service) = updates.get("service") {
                     validate_ppp_service(service)?;
                 }
@@ -16198,6 +16208,22 @@ pub fn validate_no_control_chars(key: &str, val: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// `/etc/ppp/accel-chap-secrets` is a plain space-delimited, one-line-per-user file
+/// (`render_accel_chap_secrets` in `accel_ppp.rs`) with no quoting support at all: `name` and
+/// `password` from `ppp/secret` go into it as bare, unescaped columns. A newline in either field
+/// starts a brand new, fully attacker-controlled chap-secrets line (a rogue PPPoE account, with
+/// its own username/secret/static-IP); a literal space shifts column boundaries within the same
+/// line. Reachable with plain `Policy::Write` via `/ppp secret add`/`set` -- no special gate.
+fn validate_chap_secrets_field(key: &str, val: &str) -> Result<(), String> {
+    validate_no_control_chars(key, val)?;
+    if val.contains(' ') {
+        return Err(format!(
+            "parameter '{key}' cannot contain spaces (accel-ppp chap-secrets has no quoting)"
+        ));
+    }
+    Ok(())
+}
+
 /// Returns true if `key` legitimately accepts multi-line text (scripts, notes, PEM certs, raw configs).
 pub fn is_multiline_allowed_key(key: &str) -> bool {
     matches!(
@@ -16289,6 +16315,19 @@ fn validate_generic_fields(table: &str, fields: &BTreeMap<String, String>) -> Re
         && let Some(name) = fields.get("name")
     {
         openros_auth::validate_username(name)?;
+    }
+    // [security] `("ppp/secret", "add"/"set")` in the CLI now validates `name`/`password` via
+    // `validate_chap_secrets_field`, but like the `"user"` case above, that happens in the CLI
+    // dispatch arm, not here -- so `add_generic_entry`/`set_generic_entry` (what
+    // `PUT/PATCH /rest/generic/ppp/secret` calls) need the same check explicitly, since a plain
+    // space (not a control character) in either field still shifts columns in the space-
+    // delimited, unquoted `accel-chap-secrets` line format.
+    if table == "ppp/secret" {
+        for key in ["name", "password"] {
+            if let Some(v) = fields.get(key) {
+                validate_chap_secrets_field(key, v)?;
+            }
+        }
     }
     if matches!(
         table,
@@ -18952,5 +18991,67 @@ mod tests {
         let mut rename = BTreeMap::new();
         rename.insert("name".into(), "noc:0:0::/root:/bin/sh".into());
         assert!(engine.set_generic_entry("user", &uid, rename).is_err());
+    }
+
+    #[test]
+    fn ppp_secret_rejects_chap_secrets_line_injection_via_cli_and_generic_rest() {
+        // `render_accel_chap_secrets` (accel_ppp.rs) writes `name`/`password` verbatim into
+        // `/etc/ppp/accel-chap-secrets`, a plain space-delimited, one-line-per-user file with
+        // no quoting support. A `name` containing a newline followed by a full, valid
+        // chap-secrets line creates a brand new, fully attacker-controlled PPPoE account
+        // (its own username, secret, and static IP) the moment the config is regenerated.
+        // Reachable with plain Policy::Write via `/ppp secret add`/`set` -- no special gate.
+        let mut engine = Engine::new(MockBackend::new());
+
+        // CLI path (engine.execute) -- used to call self.backend.add_generic(...) directly,
+        // bypassing even the baseline control-character check.
+        let err = engine
+            .execute(
+                "/ppp secret add name=\"victim\nattacker * rogue-secret 10.0.0.99\" password=x",
+                "admin",
+            )
+            .expect_err("a newline-carrying secret name must be rejected, not stored verbatim");
+        assert!(err.contains("newline"), "got: {err}");
+        assert!(engine.backend().list_generic("ppp/secret").is_empty());
+
+        // A plain space (no newline at all) must also be rejected -- the format has no quoting,
+        // so a space in `name` still shifts every column after it on the same line.
+        let err = engine
+            .execute("/ppp secret add name=\"vic tim\" password=x", "admin")
+            .expect_err("a space in the secret name must be rejected too");
+        assert!(err.contains("space"), "got: {err}");
+
+        // Same two checks again via the generic-REST path (add_generic_entry), which is a
+        // separate code path from the CLI dispatch arm above.
+        let mut evil_name = BTreeMap::new();
+        evil_name.insert(
+            "name".into(),
+            "victim\nattacker * rogue-secret 10.0.0.99".into(),
+        );
+        evil_name.insert("password".into(), "x".into());
+        assert!(engine.add_generic_entry("ppp/secret", evil_name).is_err());
+
+        let mut evil_password = BTreeMap::new();
+        evil_password.insert("name".into(), "vic".into());
+        evil_password.insert("password".into(), "has space".into());
+        assert!(
+            engine
+                .add_generic_entry("ppp/secret", evil_password)
+                .is_err()
+        );
+
+        // A legitimate secret still works normally through both paths.
+        assert!(
+            engine
+                .execute(
+                    "/ppp secret add name=normaluser password=NormalPass123",
+                    "admin"
+                )
+                .is_ok()
+        );
+        let mut ok_fields = BTreeMap::new();
+        ok_fields.insert("name".into(), "normaluser2".into());
+        ok_fields.insert("password".into(), "NormalPass123".into());
+        assert!(engine.add_generic_entry("ppp/secret", ok_fields).is_ok());
     }
 }

@@ -606,7 +606,14 @@ Thank you to our sponsors for supporting the development of **OpenROS-Rust**:
       <strong>Kerjainaja</strong><br />
       <a href="https://kerjainaja.id">kerjainaja.id</a>
     </td>
-    <td align="center" width="25%"></td>
+    <td align="center" width="25%">
+      <a href="https://srradius.app" target="_blank">
+        <img src="sponsor/srradius.png" alt="SRRADIUS" height="60" />
+      </a>
+      <br />
+      <strong>SRRADIUS</strong><br />
+      <a href="https://srradius.app">srradius.app</a>
+    </td>
     <td align="center" width="25%"></td>
   </tr>
 </table>

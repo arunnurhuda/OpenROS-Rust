@@ -366,6 +366,62 @@ fn dhcp_restore_plan<'a>(
     (stop, start)
 }
 
+/// Names of the interfaces the configuration keeps disabled, whatever their kind.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn disabled_interfaces(snap: &crate::StateSnapshot) -> std::collections::BTreeSet<String> {
+    let mut out = std::collections::BTreeSet::new();
+    out.extend(
+        snap.interfaces
+            .iter()
+            .filter(|i| i.disabled)
+            .map(|i| i.name.clone()),
+    );
+    out.extend(
+        snap.bridges
+            .iter()
+            .filter(|b| b.disabled)
+            .map(|b| b.name.clone()),
+    );
+    out.extend(
+        snap.vlans
+            .iter()
+            .filter(|v| v.disabled)
+            .map(|v| v.name.clone()),
+    );
+    for tbl in [
+        "interface/wireguard",
+        "interface/vxlan",
+        "interface/bonding",
+        "interface/macvlan",
+        "interface/veth",
+        "interface/vrrp",
+        "interface/gre",
+        "interface/ipip",
+        "interface/6to4",
+    ] {
+        for r in snap.generic_tables.get(tbl).into_iter().flatten() {
+            if r.get("disabled").map(String::as_str) == Some("yes")
+                && let Some(name) = r.get("name").filter(|n| !n.is_empty())
+            {
+                out.insert(name.clone());
+            }
+        }
+    }
+    out
+}
+
+/// DHCP clients as a restore has to run them: none on a disabled interface, because the
+/// client's hook brings the link up again.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn dhcp_clients_for_restore(snap: &crate::StateSnapshot) -> Vec<crate::DhcpClientRecord> {
+    let down = disabled_interfaces(snap);
+    let mut clients = snap.dhcp_clients.clone();
+    for c in &mut clients {
+        c.disabled |= down.contains(&c.interface);
+    }
+    clients
+}
+
 #[cfg(target_os = "linux")]
 pub mod native {
     use super::{parse_ipv4_gateway, parse_ipv6_gateway, route_collides};
@@ -1264,10 +1320,16 @@ pub mod native {
         }
 
         fn set_interface_disabled(&mut self, name: &str, disabled: bool) -> Result<(), String> {
+            let down_before = super::disabled_interfaces(&self.shadow.snapshot());
+            if disabled {
+                // Stop the client while the link is still up: its hook brings the link up.
+                stop_udhcpc(&self.resolve_interface_name(name)?);
+            }
             self.set_link_state(name, disabled)?;
             if !disabled {
                 self.replay_static_l3();
             }
+            self.sync_dhcp_clients(&down_before);
             Ok(())
         }
 
@@ -1445,6 +1507,7 @@ pub mod native {
         }
 
         fn set_bridge(&mut self, id_or_name: &str, update: BridgeUpdate) -> Result<(), String> {
+            let down_before = super::disabled_interfaces(&self.shadow.snapshot());
             let bridges = self.list_bridges();
             let idx = MockBackend::resolve_index_or_name_pub(
                 &bridges,
@@ -1485,6 +1548,7 @@ pub mod native {
             }
             let _ = self.shadow.update_bridge_unchecked(&old_name, &update);
             self.reconcile_bridge_vlans(&cur_name);
+            self.sync_dhcp_clients(&down_before);
             Ok(())
         }
 
@@ -1700,6 +1764,7 @@ pub mod native {
         }
 
         fn set_vlan(&mut self, id_or_name: &str, update: VlanUpdate) -> Result<(), String> {
+            let down_before = super::disabled_interfaces(&self.shadow.snapshot());
             let vlans = self.shadow.list_vlans();
             let idx =
                 MockBackend::resolve_index_or_name_pub(&vlans, id_or_name, |v| &v.id, |v| &v.name)?;
@@ -1794,6 +1859,7 @@ pub mod native {
                 self.reconcile_bridge_vlans(&old.interface);
             }
             self.reconcile_bridge_vlans(&new_parent);
+            self.sync_dhcp_clients(&down_before);
             Ok(())
         }
 
@@ -2748,7 +2814,7 @@ pub mod native {
             )?;
             if disabled {
                 let _ = self.shadow.set_dhcp_client_disabled(&id, true);
-            } else {
+            } else if !self.interface_disabled(&iface) {
                 let _ = start_udhcpc(&iface, add_default_route, use_peer_dns);
             }
             Ok(id)
@@ -2783,7 +2849,7 @@ pub mod native {
                 .find(|c| c.interface == iface)
             {
                 stop_udhcpc(&iface);
-                if !updated.disabled {
+                if !updated.disabled && !self.interface_disabled(&iface) {
                     let _ = start_udhcpc(&iface, updated.add_default_route, updated.use_peer_dns);
                 }
             }
@@ -2800,6 +2866,9 @@ pub mod native {
             let rec = clients[idx].clone();
             if rec.disabled {
                 return Err("dhcp-client is disabled".into());
+            }
+            if self.interface_disabled(&rec.interface) {
+                return Err("interface is disabled".into());
             }
             if !signal_udhcpc(&rec.interface, "-USR1") {
                 let _ = start_udhcpc(&rec.interface, rec.add_default_route, rec.use_peer_dns);
@@ -3286,11 +3355,9 @@ pub mod native {
 
             // Reconcile DHCP clients
             let old_clients = self.shadow.list_dhcp_clients();
-            let (stop, start) = super::dhcp_restore_plan(
-                &old_clients,
-                &snapshot.dhcp_clients,
-                dhcp_client_in_place,
-            );
+            let next_clients = super::dhcp_clients_for_restore(&snapshot);
+            let (stop, start) =
+                super::dhcp_restore_plan(&old_clients, &next_clients, dhcp_client_in_place);
             for iface in stop {
                 stop_udhcpc(iface);
             }
@@ -3302,8 +3369,6 @@ pub mod native {
                     started.insert(c.interface.clone());
                 }
             }
-            let next_clients = snapshot.dhcp_clients.clone();
-
             let tier3_tables = [
                 "interface/wireguard",
                 "interface/wireguard/peers",
@@ -3343,44 +3408,7 @@ pub mod native {
                 // [C-15] Re-apply disabled (admin-down) state for all disabled interfaces
                 // after bridges, VLANs, addresses, and tier-3 virtual interfaces are created.
                 let snap_after = self.shadow.snapshot();
-                let mut disabled_ifaces: std::collections::BTreeSet<String> =
-                    std::collections::BTreeSet::new();
-                for iface in &snap_after.interfaces {
-                    if iface.disabled {
-                        disabled_ifaces.insert(iface.name.clone());
-                    }
-                }
-                for br in &snap_after.bridges {
-                    if br.disabled {
-                        disabled_ifaces.insert(br.name.clone());
-                    }
-                }
-                for vl in &snap_after.vlans {
-                    if vl.disabled {
-                        disabled_ifaces.insert(vl.name.clone());
-                    }
-                }
-                for tbl in [
-                    "interface/wireguard",
-                    "interface/vxlan",
-                    "interface/bonding",
-                    "interface/macvlan",
-                    "interface/veth",
-                    "interface/vrrp",
-                    "interface/gre",
-                    "interface/ipip",
-                    "interface/6to4",
-                ] {
-                    if let Some(rows) = snap_after.generic_tables.get(tbl) {
-                        for r in rows {
-                            if r.get("disabled").map(String::as_str) == Some("yes")
-                                && let Some(name) = r.get("name").filter(|n| !n.is_empty())
-                            {
-                                disabled_ifaces.insert(name.clone());
-                            }
-                        }
-                    }
-                }
+                let disabled_ifaces = super::disabled_interfaces(&snap_after);
                 for name in &disabled_ifaces {
                     let _ = self.set_link_state(name, true);
                 }
@@ -3443,6 +3471,25 @@ pub mod native {
     }
 
     impl LinuxBackend {
+        fn interface_disabled(&self, name: &str) -> bool {
+            super::disabled_interfaces(&self.shadow.snapshot()).contains(name)
+        }
+
+        /// Stop or start the DHCP clients of interfaces that were just disabled or enabled.
+        fn sync_dhcp_clients(&mut self, down_before: &BTreeSet<String>) {
+            let down = super::disabled_interfaces(&self.shadow.snapshot());
+            for c in self.shadow.list_dhcp_clients() {
+                let was = down_before.contains(&c.interface);
+                let is = down.contains(&c.interface);
+                if !was && is {
+                    stop_udhcpc(&c.interface);
+                    let _ = self.set_link_state(&c.interface, true);
+                } else if was && !is && !c.disabled {
+                    let _ = start_udhcpc(&c.interface, c.add_default_route, c.use_peer_dns);
+                }
+            }
+        }
+
         fn set_link_state(&mut self, name: &str, disabled: bool) -> Result<(), String> {
             let resolved = self.resolve_interface_name(name)?;
             let index = self.find_ifindex(&resolved)?;
@@ -4708,6 +4755,38 @@ mod tests {
             disabled: false,
             comment: String::new(),
         }
+    }
+
+    #[test]
+    fn restore_runs_no_dhcp_client_on_a_disabled_interface() {
+        let mut snap = crate::SystemBackend::snapshot(&crate::MockBackend::new());
+        snap.interfaces.clear();
+        snap.dhcp_clients.clear();
+        for (name, disabled) in [("ether1", false), ("ether2", true)] {
+            snap.interfaces.push(crate::InterfaceRecord {
+                name: name.into(),
+                kind: "ether".into(),
+                mtu: 1500,
+                mac: String::new(),
+                running: !disabled,
+                disabled,
+            });
+            snap.dhcp_clients.push(crate::DhcpClientRecord {
+                id: name.into(),
+                interface: name.into(),
+                add_default_route: true,
+                use_peer_dns: true,
+                disabled: false,
+                status: String::new(),
+                address: String::new(),
+                gateway: String::new(),
+                comment: String::new(),
+            });
+        }
+        let wanted = dhcp_clients_for_restore(&snap);
+        let (_, start) = dhcp_restore_plan(&[], &wanted, |_| false);
+        let started: Vec<&str> = start.iter().map(|c| c.interface.as_str()).collect();
+        assert_eq!(started, ["ether1"]);
     }
 
     #[test]

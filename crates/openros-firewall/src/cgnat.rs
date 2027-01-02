@@ -31,26 +31,82 @@ pub struct CgnatPbaProfile {
     pub port_end: u16,
     /// `0` = Auto (evenly divide available ports across subscribers per public IP).
     pub block_size: u16,
+    /// Optional raw parse error captured when `block-size` or `port-start` is invalid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parse_error: Option<String>,
     pub disabled: bool,
     pub comment: String,
 }
 
 impl CgnatPbaProfile {
     pub fn from_row(r: &BTreeMap<String, String>) -> Self {
-        let port_start = r
-            .get("port-start")
-            .and_then(|s| s.parse::<u16>().ok())
-            .unwrap_or(1024)
-            .max(1);
-        let port_end = r
-            .get("port-end")
-            .and_then(|s| s.parse::<u16>().ok())
-            .unwrap_or(65535)
-            .max(port_start);
-        let block_size = match r.get("block-size").map(String::as_str) {
-            Some("auto") | Some("Auto") | Some("") | None => 0,
-            Some(v) => v.parse::<u16>().unwrap_or(0),
+        let mut parse_error: Option<String> = None;
+        let port_start = match r.get("port-start").map(|s| s.trim()) {
+            None | Some("") => 1024,
+            Some(v) => match v.parse::<u16>() {
+                Ok(n) if n >= 1024 => n,
+                Ok(n) => {
+                    parse_error = Some(format!(
+                        "port-start '{n}' must be >= 1024 (well-known ports 0..1023 are reserved)"
+                    ));
+                    n.max(1)
+                }
+                Err(_) => {
+                    parse_error = Some(format!("invalid port-start '{v}' (expected 1024..=65535)"));
+                    1024
+                }
+            },
         };
+        let port_end = match r.get("port-end").map(|s| s.trim()) {
+            None | Some("") => 65535,
+            Some(v) => match v.parse::<u16>() {
+                Ok(n) if n >= port_start => n,
+                Ok(n) => {
+                    if parse_error.is_none() {
+                        parse_error = Some(format!(
+                            "port-end '{n}' must be >= port-start ({port_start})"
+                        ));
+                    }
+                    port_start
+                }
+                Err(_) => {
+                    if parse_error.is_none() {
+                        parse_error = Some(format!(
+                            "invalid port-end '{v}' (expected {port_start}..=65535)"
+                        ));
+                    }
+                    65535
+                }
+            },
+        };
+        let block_size = match r.get("block-size").map(|s| s.trim()) {
+            Some("auto") | Some("Auto") | Some("AUTO") | Some("") | None => 0,
+            Some(v) => match v.parse::<u16>() {
+                Ok(n) if n >= 64 => n,
+                _ => {
+                    if parse_error.is_none() {
+                        parse_error = Some(format!(
+                            "invalid block-size '{v}' (expected 'auto' or integer >= 64)"
+                        ));
+                    }
+                    0
+                }
+            },
+        };
+        let out_interface = r
+            .get("out-interface")
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        if !out_interface.is_empty()
+            && !out_interface
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+            && parse_error.is_none()
+        {
+            parse_error = Some(format!(
+                "invalid out-interface '{out_interface}' (only ASCII alphanumeric, '-', '_', '.' allowed)"
+            ));
+        }
         Self {
             id: r.get(".id").cloned().unwrap_or_default(),
             name: r
@@ -60,10 +116,11 @@ impl CgnatPbaProfile {
                 .unwrap_or_else(|| "cgnat1".into()),
             private_pool: r.get("private-pool").cloned().unwrap_or_default(),
             public_pool: r.get("public-pool").cloned().unwrap_or_default(),
-            out_interface: r.get("out-interface").cloned().unwrap_or_default(),
+            out_interface,
             port_start,
             port_end,
             block_size,
+            parse_error,
             disabled: r.get("disabled").map(String::as_str) == Some("yes"),
             comment: r.get("comment").cloned().unwrap_or_default(),
         }
@@ -145,7 +202,9 @@ pub fn resolve_ipv4_pool(
             };
             for off in start_off..end_off {
                 if ips.len() >= MAX_EXPANSION_IPS {
-                    break;
+                    return Err(format!(
+                        "pool '{spec}' exceeds maximum supported size of {MAX_EXPANSION_IPS} IPv4 addresses (split into smaller profiles)"
+                    ));
                 }
                 ips.push(Ipv4Addr::from(net.wrapping_add(off as u32)));
             }
@@ -165,7 +224,9 @@ pub fn resolve_ipv4_pool(
             }
             for cur in au..=bu {
                 if ips.len() >= MAX_EXPANSION_IPS {
-                    break;
+                    return Err(format!(
+                        "pool '{spec}' exceeds maximum supported size of {MAX_EXPANSION_IPS} IPv4 addresses (split into smaller profiles)"
+                    ));
                 }
                 ips.push(Ipv4Addr::from(cur));
             }
@@ -173,9 +234,12 @@ pub fn resolve_ipv4_pool(
             let single: Ipv4Addr = p
                 .parse()
                 .map_err(|_| format!("unknown IP pool or invalid IPv4 '{p}'"))?;
-            if ips.len() < MAX_EXPANSION_IPS {
-                ips.push(single);
+            if ips.len() >= MAX_EXPANSION_IPS {
+                return Err(format!(
+                    "pool '{spec}' exceeds maximum supported size of {MAX_EXPANSION_IPS} IPv4 addresses"
+                ));
             }
+            ips.push(single);
         }
     }
     if ips.is_empty() {
@@ -189,6 +253,17 @@ pub fn compute_profile_pba(
     prof: &CgnatPbaProfile,
     named_pools: &BTreeMap<String, String>,
 ) -> (PbaProfileSummary, Vec<PbaAllocation>) {
+    let (sum, allocs, _) = compute_profile_pba_with_exclusions(prof, named_pools, &[]);
+    (sum, allocs)
+}
+
+/// Compute deterministic PBA summary, allocations, and overflow subscriber IPs for one profile,
+/// excluding router-owned local IPv4 addresses from `private-pool` so gateway IPs never waste a port block.
+pub fn compute_profile_pba_with_exclusions(
+    prof: &CgnatPbaProfile,
+    named_pools: &BTreeMap<String, String>,
+    excluded_private_ips: &[Ipv4Addr],
+) -> (PbaProfileSummary, Vec<PbaAllocation>, Vec<Ipv4Addr>) {
     let mut summary = PbaProfileSummary {
         id: prof.id.clone(),
         name: prof.name.clone(),
@@ -210,18 +285,53 @@ pub fn compute_profile_pba(
         error: None,
     };
 
-    let priv_ips = match resolve_ipv4_pool(&prof.private_pool, named_pools) {
+    if let Some(ref pe) = prof.parse_error {
+        summary.error = Some(pe.clone());
+        return (summary, Vec::new(), Vec::new());
+    }
+    if prof.port_start < 1024 {
+        summary.error = Some(format!(
+            "port-start '{}' must be >= 1024 (well-known ports 0..1023 are reserved)",
+            prof.port_start
+        ));
+        return (summary, Vec::new(), Vec::new());
+    }
+    if !prof.out_interface.trim().is_empty()
+        && !prof
+            .out_interface
+            .trim()
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    {
+        summary.error = Some(format!(
+            "invalid out-interface '{}' (only ASCII alphanumeric, '-', '_', '.' allowed)",
+            prof.out_interface
+        ));
+        return (summary, Vec::new(), Vec::new());
+    }
+
+    let mut priv_ips = match resolve_ipv4_pool(&prof.private_pool, named_pools) {
         Ok(v) => v,
         Err(e) => {
             summary.error = Some(format!("private-pool: {e}"));
-            return (summary, Vec::new());
+            return (summary, Vec::new(), Vec::new());
         }
     };
+    if !excluded_private_ips.is_empty() {
+        priv_ips.retain(|ip| !excluded_private_ips.contains(ip));
+        if priv_ips.is_empty() {
+            summary.error = Some(
+                "private-pool contains only router-owned local IPv4 addresses (0 subscribers left)"
+                    .into(),
+            );
+            return (summary, Vec::new(), Vec::new());
+        }
+    }
     let pub_ips = match resolve_ipv4_pool(&prof.public_pool, named_pools) {
         Ok(v) => v,
         Err(e) => {
             summary.error = Some(format!("public-pool: {e}"));
-            return (summary, Vec::new());
+            return (summary, Vec::new(), Vec::new());
         }
     };
 
@@ -261,24 +371,36 @@ pub fn compute_profile_pba(
             port_end: p_end,
         });
     }
-    (summary, allocs)
+    let overflow_ips = priv_ips.into_iter().skip(alloc_count).collect();
+    (summary, allocs, overflow_ips)
 }
 
-/// [D-19] Validate that no two enabled CGNAT PBA profiles allocate overlapping `(public_ip, port_range)`.
+/// [D-19] Validate all enabled CGNAT PBA profiles: reject invalid profiles and any
+/// overlapping `(public_ip, port_range)` across distinct enabled profiles.
 pub fn validate_no_overlap(
     profiles: &[CgnatPbaProfile],
     named_pools: &BTreeMap<String, String>,
 ) -> Result<(), String> {
-    let mut seen: BTreeMap<String, Vec<(u16, u16, String)>> = BTreeMap::new();
-    for prof in profiles.iter().filter(|p| !p.disabled) {
-        let (sum, allocs) = compute_profile_pba(prof, named_pools);
-        if sum.error.is_some() {
-            continue;
+    validate_no_overlap_with_exclusions(profiles, named_pools, &[])
+}
+
+/// Validate enabled CGNAT PBA profiles with router local IPv4 exclusions.
+pub fn validate_no_overlap_with_exclusions(
+    profiles: &[CgnatPbaProfile],
+    named_pools: &BTreeMap<String, String>,
+    excluded_private_ips: &[Ipv4Addr],
+) -> Result<(), String> {
+    let mut seen: BTreeMap<String, Vec<(u16, u16, usize, String)>> = BTreeMap::new();
+    for (pidx, prof) in profiles.iter().enumerate().filter(|(_, p)| !p.disabled) {
+        let (sum, allocs, _) =
+            compute_profile_pba_with_exclusions(prof, named_pools, excluded_private_ips);
+        if let Some(err) = sum.error {
+            return Err(format!("CGNAT PBA profile '{}': {err}", prof.name));
         }
         for a in allocs {
             let slots = seen.entry(a.public_ip.clone()).or_default();
-            for (s, e, other_prof) in slots.iter() {
-                if other_prof != &prof.name && a.port_start <= *e && *s <= a.port_end {
+            for (s, e, other_idx, other_prof) in slots.iter() {
+                if *other_idx != pidx && a.port_start <= *e && *s <= a.port_end {
                     return Err(format!(
                         "CGNAT PBA overlap: profile '{}' ({}:{}-{}) conflicts with profile '{}' ({}:{}-{})",
                         prof.name,
@@ -292,7 +414,7 @@ pub fn validate_no_overlap(
                     ));
                 }
             }
-            slots.push((a.port_start, a.port_end, prof.name.clone()));
+            slots.push((a.port_start, a.port_end, pidx, prof.name.clone()));
         }
     }
     Ok(())
@@ -305,12 +427,24 @@ pub fn reverse_lookup(
     public_ip: Ipv4Addr,
     port: u16,
 ) -> Option<PbaAllocation> {
+    reverse_lookup_with_exclusions(profiles, named_pools, &[], public_ip, port)
+}
+
+/// Instant Reverse Lookup honoring router local IPv4 exclusions.
+pub fn reverse_lookup_with_exclusions(
+    profiles: &[CgnatPbaProfile],
+    named_pools: &BTreeMap<String, String>,
+    excluded_private_ips: &[Ipv4Addr],
+    public_ip: Ipv4Addr,
+    port: u16,
+) -> Option<PbaAllocation> {
     let pub_str = public_ip.to_string();
     for prof in profiles.iter().filter(|p| !p.disabled) {
         if port < prof.port_start || port > prof.port_end {
             continue;
         }
-        let (_, allocs) = compute_profile_pba(prof, named_pools);
+        let (_, allocs, _) =
+            compute_profile_pba_with_exclusions(prof, named_pools, excluded_private_ips);
         if let Some(hit) = allocs
             .into_iter()
             .find(|a| a.public_ip == pub_str && port >= a.port_start && port <= a.port_end)
@@ -339,11 +473,27 @@ pub fn render_nft_ruleset(
     profiles: &[CgnatPbaProfile],
     named_pools: &BTreeMap<String, String>,
 ) -> String {
-    let mut active_blocks: Vec<(String, String, Vec<PbaAllocation>)> = Vec::new();
+    render_nft_ruleset_with_exclusions(profiles, named_pools, &[])
+}
+
+/// Render `table ip openros_cgnat_pba` excluding router-owned local IPv4 addresses and
+/// adding explicit drop + counter + rate-limited log rules for any overflow subscribers.
+pub fn render_nft_ruleset_with_exclusions(
+    profiles: &[CgnatPbaProfile],
+    named_pools: &BTreeMap<String, String>,
+    excluded_private_ips: &[Ipv4Addr],
+) -> String {
+    let mut active_blocks: Vec<(String, String, Vec<PbaAllocation>, Vec<Ipv4Addr>)> = Vec::new();
     for prof in profiles.iter().filter(|p| !p.disabled) {
-        let (sum, allocs) = compute_profile_pba(prof, named_pools);
-        if sum.error.is_none() && !allocs.is_empty() {
-            active_blocks.push((prof.name.clone(), prof.out_interface.clone(), allocs));
+        let (sum, allocs, overflow_ips) =
+            compute_profile_pba_with_exclusions(prof, named_pools, excluded_private_ips);
+        if sum.error.is_none() && (!allocs.is_empty() || !overflow_ips.is_empty()) {
+            active_blocks.push((
+                prof.name.clone(),
+                prof.out_interface.clone(),
+                allocs,
+                overflow_ips,
+            ));
         }
     }
 
@@ -357,7 +507,8 @@ pub fn render_nft_ruleset(
     out.push_str("table ip openros_cgnat_pba {\n");
 
     let mut postrouting_jumps = Vec::new();
-    for (pidx, (pname, out_if, allocs)) in active_blocks.iter().enumerate() {
+    let mut overflow_rules = Vec::new();
+    for (pidx, (pname, out_if, allocs, overflow_ips)) in active_blocks.iter().enumerate() {
         let ptag = safe_nft_ident(pname);
         let oif_clause = if !out_if.trim().is_empty()
             && out_if
@@ -397,6 +548,33 @@ pub fn render_nft_ruleset(
             }
             out.push_str("    }\n");
         }
+
+        // Explicit drop + counter + rate-limited log for overflow subscribers (never leak un-NATed)
+        if !overflow_ips.is_empty() {
+            let first_ov = overflow_ips[0];
+            let last_ov = overflow_ips[overflow_ips.len() - 1];
+            let saddr_expr = if first_ov == last_ov {
+                format!("ip saddr {first_ov}")
+            } else {
+                format!("ip saddr {first_ov}-{last_ov}")
+            };
+            overflow_rules.push(format!(
+                "        {oif_clause}{saddr_expr} limit rate 5/minute log prefix \"openros-cgnat-overflow({ptag}): \""
+            ));
+            overflow_rules.push(format!(
+                "        {oif_clause}{saddr_expr} counter drop comment \"cgnat-overflow:{ptag}\""
+            ));
+        }
+    }
+
+    if !overflow_rules.is_empty() {
+        out.push_str("    chain forward_overflow {\n");
+        out.push_str("        type filter hook forward priority -5; policy accept;\n");
+        for r in overflow_rules {
+            out.push_str(&r);
+            out.push('\n');
+        }
+        out.push_str("    }\n");
     }
 
     out.push_str("    chain postrouting {\n");
@@ -416,7 +594,17 @@ pub fn apply_cgnat_pba(
     named_pools: &BTreeMap<String, String>,
     live: bool,
 ) -> Result<String, String> {
-    let ruleset = render_nft_ruleset(profiles, named_pools);
+    apply_cgnat_pba_with_exclusions(profiles, named_pools, &[], live)
+}
+
+/// Apply CGNAT PBA ruleset atomically to Linux kernel `nftables`, honoring router local IPv4 exclusions.
+pub fn apply_cgnat_pba_with_exclusions(
+    profiles: &[CgnatPbaProfile],
+    named_pools: &BTreeMap<String, String>,
+    excluded_private_ips: &[Ipv4Addr],
+    live: bool,
+) -> Result<String, String> {
+    let ruleset = render_nft_ruleset_with_exclusions(profiles, named_pools, excluded_private_ips);
     if !live {
         return Ok(ruleset);
     }
@@ -459,9 +647,19 @@ pub fn apply_cgnat_pba(
 
 /// Export all active PBA allocations as RFC 4180 CSV for ISP compliance / audit.
 pub fn export_csv(profiles: &[CgnatPbaProfile], named_pools: &BTreeMap<String, String>) -> String {
+    export_csv_with_exclusions(profiles, named_pools, &[])
+}
+
+/// Export all active PBA allocations as RFC 4180 CSV honoring router local IPv4 exclusions.
+pub fn export_csv_with_exclusions(
+    profiles: &[CgnatPbaProfile],
+    named_pools: &BTreeMap<String, String>,
+    excluded_private_ips: &[Ipv4Addr],
+) -> String {
     let mut out = String::from("profile,private_ip,public_ip,port_start,port_end\n");
     for prof in profiles.iter().filter(|p| !p.disabled) {
-        let (_, allocs) = compute_profile_pba(prof, named_pools);
+        let (_, allocs, _) =
+            compute_profile_pba_with_exclusions(prof, named_pools, excluded_private_ips);
         for a in allocs {
             out.push_str(&format!(
                 "{},{},{},{},{}\n",
@@ -489,6 +687,7 @@ mod tests {
             port_start: 1024,
             port_end: 65535,
             block_size: 1024,
+            parse_error: None,
             disabled: false,
             comment: "ISP PBA".into(),
         };
@@ -518,5 +717,63 @@ mod tests {
         assert!(nft.contains("table ip openros_cgnat_pba"));
         assert!(nft.contains("oifname \"ether1\" ip saddr 100.64.0.1-100.64.0.6 jump"));
         assert!(nft.contains("snat to 203.0.113.1:1024-2047"));
+    }
+
+    #[test]
+    fn p0_validation_router_exclusion_and_explicit_overflow_drop() {
+        let pools = BTreeMap::new();
+        // 1. Pool > 16384 must return explicit error (no silent truncation)
+        assert!(resolve_ipv4_pool("100.64.0.0/16", &pools).is_err());
+
+        // 2. Invalid block-size, port-start < 1024, and invalid out-interface are rejected
+        let bad_bs = CgnatPbaProfile::from_row(&BTreeMap::from([
+            ("name".into(), "bad1".into()),
+            ("private-pool".into(), "100.64.0.0/29".into()),
+            ("public-pool".into(), "203.0.113.1".into()),
+            ("block-size".into(), "notanumber".into()),
+        ]));
+        assert!(validate_no_overlap(&[bad_bs], &pools).is_err());
+
+        let bad_ps = CgnatPbaProfile::from_row(&BTreeMap::from([
+            ("name".into(), "bad2".into()),
+            ("private-pool".into(), "100.64.0.0/29".into()),
+            ("public-pool".into(), "203.0.113.1".into()),
+            ("port-start".into(), "80".into()),
+        ]));
+        assert!(validate_no_overlap(&[bad_ps], &pools).is_err());
+
+        let bad_if = CgnatPbaProfile::from_row(&BTreeMap::from([
+            ("name".into(), "bad3".into()),
+            ("private-pool".into(), "100.64.0.0/29".into()),
+            ("public-pool".into(), "203.0.113.1".into()),
+            ("out-interface".into(), "ether1; drop".into()),
+        ]));
+        assert!(validate_no_overlap(&[bad_if], &pools).is_err());
+
+        // 3. Router gateway IP (100.64.0.1) excluded + overflow subscriber (.33..=.254) gets explicit drop+log
+        let prof = CgnatPbaProfile::from_row(&BTreeMap::from([
+            ("name".into(), "cgnat1".into()),
+            ("private-pool".into(), "100.64.0.0/24".into()),
+            ("public-pool".into(), "203.0.113.1".into()),
+            ("out-interface".into(), "ether1".into()),
+            ("block-size".into(), "2048".into()),
+        ]));
+        let excluded = [Ipv4Addr::new(100, 64, 0, 1)];
+        let (sum, allocs, ov) = compute_profile_pba_with_exclusions(&prof, &pools, &excluded);
+        assert!(sum.error.is_none());
+        assert_eq!(sum.total_private_ips, 253); // .1 excluded
+        assert_eq!(sum.allocated_count, 31); // 64512 / 2048 = 31
+        assert_eq!(sum.overflow_count, 222);
+        assert_eq!(allocs[0].private_ip, "100.64.0.2"); // gateway skipped!
+        assert_eq!(ov[0], Ipv4Addr::new(100, 64, 0, 33));
+
+        let nft =
+            render_nft_ruleset_with_exclusions(std::slice::from_ref(&prof), &pools, &excluded);
+        assert!(nft.contains("chain forward_overflow"));
+        assert!(nft.contains("openros-cgnat-overflow(cgnat1): "));
+        assert!(nft.contains("ip saddr 100.64.0.33-100.64.0.254 counter drop"));
+
+        // 4. Same-named overlapping profiles are caught
+        assert!(validate_no_overlap(&[prof.clone(), prof], &pools).is_err());
     }
 }

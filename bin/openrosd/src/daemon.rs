@@ -1980,7 +1980,7 @@ pub fn run_unified_daemon(
 
         // 4b3. Replay saved CGNAT PBA (Port Block Allocation) nftables ruleset on boot
         {
-            let (profiles, pools) = {
+            let (profiles, pools, local_ips) = {
                 let g = shared.engine.lock().expect("engine mutex poisoned");
                 let profs: Vec<openros_firewall::cgnat::CgnatPbaProfile> = g
                     .backend()
@@ -1988,16 +1988,55 @@ pub fn run_unified_daemon(
                     .iter()
                     .map(openros_firewall::cgnat::CgnatPbaProfile::from_row)
                     .collect();
+                // Read named `/ip/pool` from typed pool storage (same as REST)
                 let pools: BTreeMap<String, String> = g
                     .backend()
-                    .list_generic("ip/pool")
+                    .list_pools()
                     .into_iter()
-                    .filter_map(|r| Some((r.get("name")?.clone(), r.get("ranges")?.clone())))
+                    .map(|p| (p.name, p.ranges))
                     .collect();
-                (profs, pools)
+                let local_ips: Vec<std::net::Ipv4Addr> = g
+                    .backend()
+                    .list_addresses()
+                    .into_iter()
+                    .filter(|a| !a.disabled)
+                    .filter_map(|a| {
+                        a.address
+                            .split('/')
+                            .next()
+                            .and_then(|ip| ip.parse::<std::net::Ipv4Addr>().ok())
+                    })
+                    .collect();
+                (profs, pools, local_ips)
             };
             if profiles.iter().any(|p| !p.disabled) {
-                let _ = openros_firewall::cgnat::apply_cgnat_pba(&profiles, &pools, true);
+                match openros_firewall::cgnat::validate_no_overlap_with_exclusions(
+                    &profiles, &pools, &local_ips,
+                )
+                .and_then(|()| {
+                    openros_firewall::cgnat::apply_cgnat_pba_with_exclusions(
+                        &profiles, &pools, &local_ips, true,
+                    )
+                }) {
+                    Ok(_) => {
+                        let mut g = shared.engine.lock().expect("engine mutex poisoned");
+                        g.record_log(
+                            "system,info",
+                            format!(
+                                "CGNAT PBA boot replay applied ({} active profile(s))",
+                                profiles.iter().filter(|p| !p.disabled).count()
+                            ),
+                        );
+                    }
+                    Err(e) => {
+                        eprintln!("warning: CGNAT PBA boot replay failed: {e}");
+                        let mut g = shared.engine.lock().expect("engine mutex poisoned");
+                        g.record_log(
+                            "system,error",
+                            format!("CGNAT PBA boot replay failed: {e}"),
+                        );
+                    }
+                }
             }
         }
 

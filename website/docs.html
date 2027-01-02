@@ -1032,7 +1032,15 @@ curl -k -u admin:PASS -H "X-OpenROS-Request: 1" -X POST https://&lt;IP-ROUTER&gt
           <li><strong>Rumus:</strong> <code>Max Subscribers = Jumlah IP Publik &times; floor((port_end - port_start + 1) / block_size)</code>.</li>
           <li><strong><code>block-size=auto</code> (Disarankan):</strong> Otomatis membagi rata port yang tersedia ke seluruh pelanggan per IP publik (misal 254 pelanggan / 4 IP publik = 64 pelanggan/IP &rarr; <strong>1.008 port/pelanggan</strong>).</li>
           <li><strong><code>block-size=512</code> / <code>1024</code> / <code>2048</code> / <code>4096</code>:</strong> Gunakan nilai tetap jika ingin alokasi port identik untuk kapasitas pelanggan yang tumbuh bertahap (rekomendasi umum ISP rumahan: <strong>1.024–2.048 port/pelanggan</strong>).</li>
-          <li>Jika jumlah IP private melebihi kapasitas maksimum (<code>overflow_count &gt; 0</code>), tambahkan IP publik di <code>public-pool</code> atau perkecil <code>block-size</code>.</li>
+          <li>Jika jumlah IP private melebihi kapasitas maksimum (<code>overflow_count &gt; 0</code>), OpenROS-Rust menolak trafik pelanggan overflow secara eksplisit dengan counter &amp; log (<code>openros-cgnat-overflow</code>) agar tidak bocor tanpa NAT — tambahkan IP publik di <code>public-pool</code> atau perkecil <code>block-size</code>.</li>
+        </ul>
+
+        <h3>Peta Pengembangan CGNAT (Model DANOS — P0 &rarr; P3)</h3>
+        <ul>
+          <li><strong>P0 (v0.9.1 — Fondasi Apply &amp; Validasi):</strong> Auto-apply + rollback atomik pada setiap mutasi profil, perbaikan boot replay named <code>/ip pool</code>, eksklusi IP router lokal dari private pool, drop + counter/log eksplisit untuk subscriber overflow, audit log setiap apply, dan menu CLI <code>/ip firewall cgnat-pba</code>.</li>
+          <li><strong>P1a (v1.0.0 — Routed Public Pool ala DANOS):</strong> IP publik cukup didefinisikan di konfigurasi CGNAT (tidak dipasang di interface uplink transit, prefix di-route dari border router ke box) dengan dukungan ubah pool dinamis, <em>graceful draining</em>, dan status utilisasi pool live.</li>
+          <li><strong>P1b (v1.0.0 — Mode Dynamic PBA):</strong> Mode kedua di samping Deterministic PBA — alokasi blok saat sesi aktif, ekspansi hingga <code>max-blocks</code> dengan <em>paired pooling</em>, pelepas blok saat idle, kuota sesi, counter per pelanggan/IP publik, <code>remove subscriber</code>, dan logging alloc/release terstruktur (syslog/file/IPFIX IE 225–228).</li>
+          <li><strong>P2–P3 (v1.0.0+ — Carrier Completeness):</strong> Objek <code>address-group</code>/<code>public-pool</code>/<code>policy</code> terpisah, timeout sesi per policy (RFC 6888), PCP/ALG/NAT64/DS-Lite/MAP-T, HA failover, serta benchmark bare-metal tertulis.</li>
         </ul>
       </section>
 
@@ -1925,7 +1933,7 @@ sudo bash image/build-all-extra-pkgs.sh</code></pre>
         <ul>
           <li><strong>Rename Package Tree Sistem (<code>routeros</code> &rarr; <code>openros</code>):</strong> Mengganti nama paket induk di <code>System &rarr; Packages</code> (WinBox 4, WebFig, CLI, REST) dan <code>manifest.env</code> menjadi <code>openros</code> agar tidak beririsan dengan merek MikroTik RouterOS, dengan alias <em>backward-compatible</em> untuk upgrade dari <code>&lt;= v0.9.x</code>.</li>
           <li><strong>Multi-Arsitektur &amp; Hardware:</strong> Image rilis resmi <code>aarch64</code> berdampingan dengan <code>x86_64</code> serta perluasan validasi NIC 10G/25G dan modem 4G/5G WWAN.</li>
-          <li><strong>Routing, VPN &amp; eBPF/XDP:</strong> Paritas penuh BIRD 3/FRR (MPLS/LDP/VRF), benchmark FastTrack eBPF/XDP di bare-metal, dan konektor VPN modern (termasuk Tailscale).</li>
+          <li><strong>Routing, CGNAT (Model DANOS), VPN &amp; eBPF/XDP:</strong> CGNAT <em>routed public-pool</em> ala DANOS (tanpa pasang IP publik di interface uplink, <em>graceful draining</em>) + mode <em>Dynamic Port Block Allocation</em> dengan logging alloc/release &amp; kuota sesi, paritas penuh BIRD 3/FRR (MPLS/LDP/VRF), benchmark FastTrack eBPF/XDP di bare-metal, dan konektor VPN modern (termasuk Tailscale).</li>
           <li><strong>Ekosistem Pendamping:</strong> Integrasi erat dengan <strong>OpenROS-Desk</strong> (klien manajemen desktop Rust) dan rilis publik <strong>OpenROS-NDR</strong> (deteksi ancaman NetFlow/IPFIX, Firewall SOAR &amp; BIRD 3 BGP RTBH).</li>
         </ul>
 

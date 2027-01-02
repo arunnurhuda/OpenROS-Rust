@@ -1757,6 +1757,25 @@ pub const MENUS: &[MenuSpec] = &[
         description: "IPv4 firewall raw rules (nftables)",
     },
     MenuSpec {
+        path: "ip/firewall/cgnat-pba",
+        singleton: false,
+        columns: &[
+            "name",
+            "private-pool",
+            "public-pool",
+            "out-interface",
+            "port-start",
+            "port-end",
+            "block-size",
+            "disabled",
+            "comment",
+        ],
+        verbs: &[
+            "print", "add", "set", "remove", "enable", "disable", "comment", "find", "export",
+        ],
+        description: "Carrier-Grade NAT Deterministic Port Block Allocation (PBA) profiles",
+    },
+    MenuSpec {
         path: "ip/firewall/address-list",
         singleton: false,
         columns: &["list", "address", "disabled", "comment"],

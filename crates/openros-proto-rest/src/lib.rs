@@ -1959,7 +1959,7 @@ pub fn handle_http_request<B: SystemBackend + 'static>(
 
     // CGNAT Deterministic PBA (Port Block Allocation based on IP Pools) REST API
     if menu_path == "ip/cgnat/status" && req.method == "GET" {
-        let (profiles, pools, ifaces) = {
+        let (profiles, pools, ifaces, local_ips) = {
             let g = engine.lock().expect("engine mutex poisoned");
             let profs: Vec<openros_firewall::cgnat::CgnatPbaProfile> = g
                 .backend()
@@ -1967,7 +1967,6 @@ pub fn handle_http_request<B: SystemBackend + 'static>(
                 .iter()
                 .map(openros_firewall::cgnat::CgnatPbaProfile::from_row)
                 .collect();
-            // [D-18] Read named `/ip/pool` from typed pool storage (not generic table)
             let pools: BTreeMap<String, String> = g
                 .backend()
                 .list_pools()
@@ -1980,13 +1979,30 @@ pub fn handle_http_request<B: SystemBackend + 'static>(
                 .into_iter()
                 .map(|i| i.name)
                 .collect();
-            (profs, pools, ifaces)
+            let local_ips: Vec<std::net::Ipv4Addr> = g
+                .backend()
+                .list_addresses()
+                .into_iter()
+                .filter(|a| !a.disabled)
+                .filter_map(|a| {
+                    a.address
+                        .split('/')
+                        .next()
+                        .and_then(|ip| ip.parse::<std::net::Ipv4Addr>().ok())
+                })
+                .collect();
+            (profs, pools, ifaces, local_ips)
         };
         let summaries: Vec<_> = profiles
             .iter()
-            .map(|p| openros_firewall::cgnat::compute_profile_pba(p, &pools).0)
+            .map(|p| {
+                openros_firewall::cgnat::compute_profile_pba_with_exclusions(p, &pools, &local_ips)
+                    .0
+            })
             .collect();
-        let nft_preview = openros_firewall::cgnat::render_nft_ruleset(&profiles, &pools);
+        let nft_preview = openros_firewall::cgnat::render_nft_ruleset_with_exclusions(
+            &profiles, &pools, &local_ips,
+        );
         return HttpResponse::json(
             200,
             "OK",
@@ -1994,13 +2010,14 @@ pub fn handle_http_request<B: SystemBackend + 'static>(
                 "profiles": summaries,
                 "ip_pools": pools,
                 "interfaces": ifaces,
+                "excluded_local_ips": local_ips.iter().map(|ip| ip.to_string()).collect::<Vec<_>>(),
                 "nft_preview": nft_preview,
             }),
         );
     }
 
     if menu_path == "ip/cgnat/apply" && req.method == "POST" {
-        let (live, profiles, pools) = {
+        let (live, profiles, pools, local_ips) = {
             let g = engine.lock().expect("engine mutex poisoned");
             let profs: Vec<openros_firewall::cgnat::CgnatPbaProfile> = g
                 .backend()
@@ -2008,29 +2025,88 @@ pub fn handle_http_request<B: SystemBackend + 'static>(
                 .iter()
                 .map(openros_firewall::cgnat::CgnatPbaProfile::from_row)
                 .collect();
-            // [D-18] Read named `/ip/pool` from typed pool storage (not generic table)
             let pools: BTreeMap<String, String> = g
                 .backend()
                 .list_pools()
                 .into_iter()
                 .map(|p| (p.name, p.ranges))
                 .collect();
+            let local_ips: Vec<std::net::Ipv4Addr> = g
+                .backend()
+                .list_addresses()
+                .into_iter()
+                .filter(|a| !a.disabled)
+                .filter_map(|a| {
+                    a.address
+                        .split('/')
+                        .next()
+                        .and_then(|ip| ip.parse::<std::net::Ipv4Addr>().ok())
+                })
+                .collect();
             (
                 g.files_dir() == std::path::Path::new("/rw/files"),
                 profs,
                 pools,
+                local_ips,
             )
         };
-        if let Err(e) = openros_firewall::cgnat::validate_no_overlap(&profiles, &pools) {
+        if let Err(e) = openros_firewall::cgnat::validate_no_overlap_with_exclusions(
+            &profiles, &pools, &local_ips,
+        ) {
             return HttpResponse::json(400, "Bad Request", &json!({"error": 400, "message": e}));
         }
-        return match openros_firewall::cgnat::apply_cgnat_pba(&profiles, &pools, live) {
-            Ok(nft) => HttpResponse::json(
-                200,
-                "OK",
-                &json!({"ok": true, "message": "CGNAT PBA nftables ruleset applied.", "nft": nft}),
-            ),
-            Err(e) => HttpResponse::json(400, "Bad Request", &json!({"error": 400, "message": e})),
+        let overflow_total: usize = profiles
+            .iter()
+            .filter(|p| !p.disabled)
+            .map(|p| {
+                openros_firewall::cgnat::compute_profile_pba_with_exclusions(p, &pools, &local_ips)
+                    .0
+                    .overflow_count
+            })
+            .sum();
+        return match openros_firewall::cgnat::apply_cgnat_pba_with_exclusions(
+            &profiles, &pools, &local_ips, live,
+        ) {
+            Ok(nft) => {
+                let mode = if live { "applied" } else { "preview" };
+                let msg = if live {
+                    if overflow_total > 0 {
+                        format!(
+                            "CGNAT PBA nftables ruleset applied (WARNING: {overflow_total} overflow subscriber(s) explicitly dropped)."
+                        )
+                    } else {
+                        "CGNAT PBA nftables ruleset applied.".to_string()
+                    }
+                } else {
+                    "CGNAT PBA ruleset rendered in preview mode (non-live backend; kernel nftables not modified).".to_string()
+                };
+                engine.lock().expect("engine mutex poisoned").record_log(
+                    "system,info",
+                    format!(
+                        "CGNAT PBA {mode} by {actor} ({} active profile(s), overflow={overflow_total})",
+                        profiles.iter().filter(|p| !p.disabled).count()
+                    ),
+                );
+                HttpResponse::json(
+                    200,
+                    "OK",
+                    &json!({
+                        "ok": true,
+                        "applied": live,
+                        "mode": mode,
+                        "overflow_total": overflow_total,
+                        "message": msg,
+                        "nft": nft
+                    }),
+                )
+            }
+            Err(e) => {
+                engine.lock().expect("engine mutex poisoned").record_log(
+                    "system,error",
+                    format!("CGNAT PBA apply failed by {actor}: {e}"),
+                );
+                HttpResponse::json(400, "Bad Request", &json!({"error": 400, "message": e}))
+            }
         };
     }
 
@@ -2061,7 +2137,7 @@ pub fn handle_http_request<B: SystemBackend + 'static>(
                 &json!({"error": 400, "message": format!("invalid public IPv4 '{pub_s}'")}),
             );
         };
-        let (profiles, pools) = {
+        let (profiles, pools, local_ips) = {
             let g = engine.lock().expect("engine mutex poisoned");
             let profs: Vec<openros_firewall::cgnat::CgnatPbaProfile> = g
                 .backend()
@@ -2069,16 +2145,29 @@ pub fn handle_http_request<B: SystemBackend + 'static>(
                 .iter()
                 .map(openros_firewall::cgnat::CgnatPbaProfile::from_row)
                 .collect();
-            // [D-18] Read named `/ip/pool` from typed pool storage (not generic table)
             let pools: BTreeMap<String, String> = g
                 .backend()
                 .list_pools()
                 .into_iter()
                 .map(|p| (p.name, p.ranges))
                 .collect();
-            (profs, pools)
+            let local_ips: Vec<std::net::Ipv4Addr> = g
+                .backend()
+                .list_addresses()
+                .into_iter()
+                .filter(|a| !a.disabled)
+                .filter_map(|a| {
+                    a.address
+                        .split('/')
+                        .next()
+                        .and_then(|ip| ip.parse::<std::net::Ipv4Addr>().ok())
+                })
+                .collect();
+            (profs, pools, local_ips)
         };
-        let hit = openros_firewall::cgnat::reverse_lookup(&profiles, &pools, pub_ip, port);
+        let hit = openros_firewall::cgnat::reverse_lookup_with_exclusions(
+            &profiles, &pools, &local_ips, pub_ip, port,
+        );
         return HttpResponse::json(
             200,
             "OK",
@@ -2103,7 +2192,7 @@ pub fn handle_http_request<B: SystemBackend + 'static>(
                 }
             }
         }
-        let (profiles, pools) = {
+        let (profiles, pools, local_ips) = {
             let g = engine.lock().expect("engine mutex poisoned");
             let profs: Vec<openros_firewall::cgnat::CgnatPbaProfile> = g
                 .backend()
@@ -2111,21 +2200,33 @@ pub fn handle_http_request<B: SystemBackend + 'static>(
                 .iter()
                 .map(openros_firewall::cgnat::CgnatPbaProfile::from_row)
                 .collect();
-            // [D-18] Read named `/ip/pool` from typed pool storage (not generic table)
             let pools: BTreeMap<String, String> = g
                 .backend()
                 .list_pools()
                 .into_iter()
                 .map(|p| (p.name, p.ranges))
                 .collect();
-            (profs, pools)
+            let local_ips: Vec<std::net::Ipv4Addr> = g
+                .backend()
+                .list_addresses()
+                .into_iter()
+                .filter(|a| !a.disabled)
+                .filter_map(|a| {
+                    a.address
+                        .split('/')
+                        .next()
+                        .and_then(|ip| ip.parse::<std::net::Ipv4Addr>().ok())
+                })
+                .collect();
+            (profs, pools, local_ips)
         };
         let mut allocs = Vec::new();
         for p in profiles.iter().filter(|p| !p.disabled) {
             if !filter_prof.is_empty() && p.name != filter_prof {
                 continue;
             }
-            let (_, mut list) = openros_firewall::cgnat::compute_profile_pba(p, &pools);
+            let (_, mut list, _) =
+                openros_firewall::cgnat::compute_profile_pba_with_exclusions(p, &pools, &local_ips);
             allocs.append(&mut list);
             if allocs.len() >= limit {
                 allocs.truncate(limit);
@@ -2136,7 +2237,7 @@ pub fn handle_http_request<B: SystemBackend + 'static>(
     }
 
     if menu_path == "ip/cgnat/export.csv" && req.method == "GET" {
-        let (profiles, pools) = {
+        let (profiles, pools, local_ips) = {
             let g = engine.lock().expect("engine mutex poisoned");
             let profs: Vec<openros_firewall::cgnat::CgnatPbaProfile> = g
                 .backend()
@@ -2144,16 +2245,28 @@ pub fn handle_http_request<B: SystemBackend + 'static>(
                 .iter()
                 .map(openros_firewall::cgnat::CgnatPbaProfile::from_row)
                 .collect();
-            // [D-18] Read named `/ip/pool` from typed pool storage (not generic table)
             let pools: BTreeMap<String, String> = g
                 .backend()
                 .list_pools()
                 .into_iter()
                 .map(|p| (p.name, p.ranges))
                 .collect();
-            (profs, pools)
+            let local_ips: Vec<std::net::Ipv4Addr> = g
+                .backend()
+                .list_addresses()
+                .into_iter()
+                .filter(|a| !a.disabled)
+                .filter_map(|a| {
+                    a.address
+                        .split('/')
+                        .next()
+                        .and_then(|ip| ip.parse::<std::net::Ipv4Addr>().ok())
+                })
+                .collect();
+            (profs, pools, local_ips)
         };
-        let csv = openros_firewall::cgnat::export_csv(&profiles, &pools);
+        let csv =
+            openros_firewall::cgnat::export_csv_with_exclusions(&profiles, &pools, &local_ips);
         return HttpResponse {
             status: 200,
             reason: "OK",

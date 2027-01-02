@@ -1850,7 +1850,7 @@ impl<B: SystemBackend> Engine<B> {
                         }
                     }
                     if is_firewall_related {
-                        // [D-19] Reject overlapping CGNAT PBA (public_ip, port_range) profiles
+                        // [D-19 / P0] Validate & auto-apply CGNAT PBA on every profile mutation
                         if menu_path == openros_firewall::cgnat::CGNAT_PBA_TABLE {
                             let snap_now = self.backend.snapshot();
                             let profs: Vec<openros_firewall::cgnat::CgnatPbaProfile> = snap_now
@@ -1867,13 +1867,56 @@ impl<B: SystemBackend> Engine<B> {
                                 .iter()
                                 .map(|p| (p.name.clone(), p.ranges.clone()))
                                 .collect();
-                            if let Err(cgnat_err) =
-                                openros_firewall::cgnat::validate_no_overlap(&profs, &pools)
-                            {
-                                if let Some(snap) = before {
-                                    let _ = self.backend.restore(snap);
+                            let local_ips: Vec<std::net::Ipv4Addr> = snap_now
+                                .addresses
+                                .iter()
+                                .filter(|a| !a.disabled)
+                                .filter_map(|a| {
+                                    a.address
+                                        .split('/')
+                                        .next()
+                                        .and_then(|ip| ip.parse::<std::net::Ipv4Addr>().ok())
+                                })
+                                .collect();
+                            let cgnat_res =
+                                openros_firewall::cgnat::validate_no_overlap_with_exclusions(
+                                    &profs, &pools, &local_ips,
+                                )
+                                .and_then(|()| {
+                                    openros_firewall::cgnat::apply_cgnat_pba_with_exclusions(
+                                        &profs,
+                                        &pools,
+                                        &local_ips,
+                                        is_live_backend,
+                                    )
+                                });
+                            if let Err(cgnat_err) = cgnat_res {
+                                let keep = matches!(v.as_str(), "remove" | "disable");
+                                if !keep {
+                                    if let Some(snap) = before {
+                                        let _ = self.backend.restore(snap);
+                                    }
+                                    self.record_log(
+                                        "system,error",
+                                        format!(
+                                            "CGNAT PBA apply rejected ({v} by {actor}): {cgnat_err}"
+                                        ),
+                                    );
+                                    return Err(cgnat_err);
                                 }
-                                return Err(cgnat_err);
+                            } else {
+                                let active_cnt = profs.iter().filter(|p| !p.disabled).count();
+                                self.record_log(
+                                    "system,info",
+                                    format!(
+                                        "CGNAT PBA {} ({active_cnt} active profile(s), action={v}, actor={actor})",
+                                        if is_live_backend {
+                                            "applied to nftables"
+                                        } else {
+                                            "validated (preview)"
+                                        }
+                                    ),
+                                );
                             }
                         }
                         let fw_res = if is_live_backend {

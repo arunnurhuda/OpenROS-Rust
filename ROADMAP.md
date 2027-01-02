@@ -12,6 +12,7 @@ This document tracks the high-level milestones and planned changes for **OpenROS
   - Multi-arch Docker (`amd64` / `arm64`) & hardened Compose defaults.
   - DNS static multi-record & `86400s` default TTL, IPv6 mangle mark actions/matchers, firewall mangle `passthrough=no` & `change-ttl`, modify-only routing filter fallthrough, and distinct VRF routing table ID allocation.
   - Per-source connection limits, pre-login timeouts, streaming REST file uploads, per-router unique HTTPS keys, and IPv6/VLAN/PPPoE WAN drop hardening.
+  - **CGNAT PBA Foundation (P0)**: Honest auto-apply & rollback on profile mutation, typed `/ip pool` boot replay fix, strict pool/interface/block-size validation, router-IP exclusion from private pools, explicit overflow drop + counter/log, apply audit logging, and `/ip firewall cgnat-pba` CLI menu.
 - [ ] **Remaining `v0.9.x` Stabilization**: Close out pending community PRs, expand automated QEMU smoke tests, and cut stabilized `v0.9.x` maintenance releases.
 
 ---
@@ -26,7 +27,12 @@ This document tracks the high-level milestones and planned changes for **OpenROS
 - [ ] Official pre-built `aarch64` appliance images (ISO, `.qcow2`, signed `.orospkg`) alongside `x86_64`.
 - [ ] Expanded hardware compatibility testing across 10G/25G SFP+/SFP28 NICs, 4G/5G WWAN modems, and fanless x86/ARM router boards.
 
-### 3. Routing, VPN & Data-Plane Maturity
+### 3. Routing, CGNAT (DANOS-Model), VPN & Data-Plane Maturity
+- [ ] **CGNAT Routed Public Pool & Dynamic PBA (P1–P2, DANOS-inspired)**:
+  - Formalize routed public-pool topology (public pool defined only in CGNAT config, routed from border router without binding to uplink interfaces) with graceful address draining & live pool status.
+  - Add optional **Dynamic Port Block Allocation** mode alongside Deterministic PBA: on-demand block expansion (`max-blocks-per-subscriber`), paired pooling, idle block release, per-subscriber session quotas & counters, `remove subscriber`, and structured alloc/release logging (syslog / rotating file / IPFIX IE 225–228).
+  - Separate `address-group` / `public-pool` / `policy` objects with per-policy RFC 6888 session timeouts and full CLI diagnostics.
+- [ ] **Carrier CGNAT Extensions (P3)**: PCP, ALGs, NAT64/DS-Lite/MAP-T, HA failover, and published bare-metal benchmarks (Gbps, Mpps, CPS, concurrent sessions).
 - [ ] Full BIRD 3 BGP/OSPF/BFD and FRR MPLS/LDP/VRF operational parity with WinBox 4 and WebFig.
 - [ ] Hardware-verified eBPF/XDP FastTrack benchmarks and zero-downtime reload improvements.
 - [ ] Modern VPN ecosystem connectors (WireGuard, strongSwan IPsec, OpenVPN, and Tailscale integration).

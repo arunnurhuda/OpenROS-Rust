@@ -132,8 +132,14 @@ a{color:var(--accent);text-decoration:none}
 .tbl-pager{position:sticky;bottom:0;left:0;display:flex;align-items:center;gap:8px;padding:6px 10px;background:var(--bg-surface);border-top:1px solid var(--border);font-size:12px;font-variant-numeric:tabular-nums}
 .items-count{margin-left:auto;font-size:12px;color:var(--text-muted);font-variant-numeric:tabular-nums}
 /* Workspace split (content + right context panel) */
-#workspace{flex:1;display:flex;min-height:0;overflow:hidden;background:var(--bg-surface)}
+#workspace{position:relative;flex:1;display:flex;min-height:0;overflow:hidden;background:var(--bg-surface)}
 #content-pane{flex:1;overflow:auto;position:relative;min-width:0}
+#workspace.loading > #content-pane{opacity:.45;transition:opacity .15s}
+#load-ind{display:none;position:absolute;top:56px;left:50%;transform:translateX(-50%);z-index:20;align-items:center;gap:9px;padding:8px 14px;background:var(--bg-surface);border:1px solid var(--border);border-radius:7px;box-shadow:0 4px 14px rgba(0,0,0,.14);font-size:12px;color:var(--text-strong)}
+#workspace.loading > #load-ind{display:flex}
+#load-ind i{width:14px;height:14px;border:2px solid var(--border);border-top-color:var(--accent);border-radius:50%;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){#load-ind i{animation:pulse 1.6s ease-in-out infinite}}
 #right-panel{width:196px;min-width:196px;background:var(--bg-subtle);border-left:1px solid var(--border);padding:10px 10px;overflow-y:auto;display:flex;flex-direction:column;gap:14px}
 #right-panel.hidden{display:none}
 .rp-sec-title{display:flex;align-items:center;gap:6px;font-size:11.5px;font-weight:700;color:var(--text-strong);margin-bottom:5px;padding:0 4px}
@@ -341,6 +347,7 @@ a{color:var(--accent);text-decoration:none}
     <!-- Content + Right Context Panel -->
     <div id="workspace">
       <div id="content-pane"></div>
+      <div id="load-ind" role="status"><i></i><span></span></div>
       <aside id="right-panel"></aside>
     </div>
   </div>
@@ -1760,9 +1767,27 @@ async function loadPage(){
   return true;
 }
 
+// Show that a slow request is running. Fast ones finish before the indicator appears.
+let loadsRunning = 0;
+let loadTimer = null;
+function beginLoading(label){
+  loadsRunning++;
+  clearTimeout(loadTimer);
+  loadTimer = setTimeout(() => {
+    document.querySelector('#load-ind span').textContent = `Loading ${label}...`;
+    document.getElementById('workspace').classList.add('loading');
+  }, 200);
+}
+function endLoading(){
+  if(--loadsRunning > 0) return;
+  clearTimeout(loadTimer);
+  document.getElementById('workspace').classList.remove('loading');
+}
+
 async function gotoPage(offset){
   if(!creds || !activeTabSpec().pagedEndpoint) return;
   pageOffset = Math.max(0, offset);
+  beginLoading(activeTabSpec().label);
   try{
     if(!await loadPage()) return;
     // Selected rows that are no longer visible must not be edited or removed
@@ -1771,6 +1796,7 @@ async function gotoPage(offset){
     renderTableBody();
     document.getElementById('content-pane').scrollTop = 0;
   }catch(e){ toast(e.message, true); }
+  finally{ endLoading(); }
 }
 
 function renderRightPanel(){
@@ -1841,6 +1867,7 @@ async function refreshCurrent(){
   const tab = activeTabSpec();
   renderActionBar();
   const pane = document.getElementById('content-pane');
+  beginLoading(tab.label);
   try{
     if(tab.kind === 'live_ifaces'){
       await pollOverview();
@@ -1916,6 +1943,8 @@ async function refreshCurrent(){
     }
   }catch(e){
     pane.innerHTML = `<div class="empty-state"><b>Unable to load ${esc(tab.label)}</b><span>${esc(e.message)}</span></div>`;
+  }finally{
+    endLoading();
   }
 }
 

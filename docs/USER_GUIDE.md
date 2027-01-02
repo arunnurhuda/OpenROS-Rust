@@ -180,6 +180,16 @@ Mulai **v0.4.1**, OpenROS-Rust menjalankan arsitektur **Hybrid Routing**:
 - **BIRD 3.1.8 (multithreaded)**: menangani **BGP** (IPv4/IPv6, Route Reflector, Multihop, Passive, TCP MD5, BFD), **Routing Filters**, dan **RPKI ROA** (`/etc/bird/bird.conf` + `/rw/etc/bird-custom.conf`, divalidasi dengan `bird -p` sebelum `birdc configure`).
 - **FRR (`mgmtd`, `zebra`, `ospfd`, `bfdd`, `ldpd`)**: menangani **MPLS LDP**, **OSPF**, dan **BFD** + sysctl kernel MPLS (`net.mpls.platform_labels`).
 
+### 6.1 BGP (BIRD 3) di WebFig & Routing Filters
+- **Tab Utama di WebFig (`Routing → BGP (BIRD 3)`):**
+  1. **Sessions (Live)**: Memantau status sesi BGP (`Established`/uptime sinkron system clock/jumlah prefix) dengan nama chain filter asli (`isp-in`/`isp-out`).
+  2. **Connections / Instances / Templates**: CRUD penuh BGP instance (`local-as`, `router-id`) dan peer (`remote-address`, `remote-as`, `input-filter`, `output-filter`, `use-bfd`, `multihop`, `passive`, `next-hop-self`, `password`).
+  3. **BIRD 3 Routes & Config**: Menampilkan tabel route aktif (`DAb` untuk BGP dinamis, `DAbh` untuk RTBH blackhole) serta pratinjau `/etc/bird/bird.conf` + editor `/rw/etc/bird-custom.conf`.
+- **Perilaku Routing Filter (`Routing → Filters`):**
+  - **Modify-Only Fallthrough**: Rule tanpa `accept`/`reject` (mis. `if (dst in 10.0.0.0/8) { set bgp-local-pref 200; }`) mengubah atribut route lalu evaluasi lanjut ke rule berikutnya, sama seperti RouterOS.
+  - **RTBH Blackhole**: `set blackhole yes` otomatis dirender menjadi `dest = RTD_BLACKHOLE;` di BIRD 3.
+  - **Aksi Live**: Klik **Apply & Reload BIRD 3** (validasi `bird -p` + `birdc configure`) untuk menerapkan perubahan tanpa memutus sesi BGP yang sedang aktif.
+
 ```text
 # BGP (otomatis dirender ke BIRD 3)
 /routing bgp instance add name=core-bgp as=65001 router-id=10.255.0.1

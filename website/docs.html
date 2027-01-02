@@ -521,7 +521,7 @@
         <a class="sb-link" href="#hotspot">Hotspot (Captive Portal)</a>
         <a class="sb-link" href="#firewall-qos">Firewall, Conntrack &amp; Queues</a>
         <a class="sb-link" href="#cgnat-pba">CGNAT — Deterministic PBA (WebFig)</a>
-        <a class="sb-link" href="#routing">Routing Hybrid (BIRD 3 &amp; FRR)</a>
+        <a class="sb-link" href="#routing">Routing Hybrid — BGP (BIRD 3) &amp; FRR</a>
         <a class="sb-link" href="#vpn-cert">Accel-PPP BRAS, VPN &amp; Certificates</a>
         <a class="sb-link" href="#capsman">CAPsMAN Wireless Controller</a>
       </div>
@@ -1065,6 +1065,220 @@ curl -k -u admin:PASS -H "X-OpenROS-Request: 1" -X POST https://&lt;IP-ROUTER&gt
           </table>
         </div>
 
+        <div class="callout">
+          <strong>Alur Kerja BGP di OpenROS-Rust (RouterOS v7 &rarr; BIRD 3):</strong><br />
+          Setiap konfigurasi di <strong>Routing &rarr; BGP</strong> dan <strong>Routing &rarr; Filters</strong> (baik lewat WinBox 4, WebFig, maupun CLI) otomatis dirender ke <code>/etc/bird/bird.conf</code>, divalidasi sintaksnya dengan <code>bird -p</code>, lalu diterapkan tanpa memutus sesi aktif melalui <code>birdc configure</code>.
+          <ul style="margin:6px 0 0 18px">
+            <li><strong>Modify-Only Filter Fallthrough (PR #152):</strong> Rule tanpa <code>accept</code>/<code>reject</code> (mis. hanya <code>set bgp-local-pref 200;</code>) mengubah atribut lalu lanjut ke rule berikutnya persis seperti RouterOS.</li>
+            <li><strong>RTBH Blackhole:</strong> Rule dengan <code>set blackhole yes</code> otomatis dirender menjadi <code>dest = RTD_BLACKHOLE;</code> di BIRD 3.</li>
+            <li><strong>Custom Config Aman:</strong> Kebutuhan lanjut BIRD 3 (RPKI ROA, static RTBH, komunitas khusus) disimpan di <code>/rw/etc/bird-custom.conf</code> agar selalu terjaga lintas reload dan upgrade.</li>
+          </ul>
+        </div>
+
+        <h3>Simulasi Tampilan WebFig: <code>Routing &rarr; BGP (BIRD 3)</code></h3>
+        <p>
+          Klik kelima tab di bawah ini untuk melihat tampilan nyata menu <strong>Routing &rarr; BGP (BIRD 3)</strong> di WebFig OpenROS-Rust
+          (termasuk <strong>simulator konversi RouterOS Filter &rarr; BIRD 3</strong> pada tab <em>Filters &amp; RTBH</em>):
+        </p>
+
+        <div class="wf-mock" id="wf-bgp-demo">
+          <div class="wf-bar">
+            <div class="wf-title">
+              <span class="wf-dots">
+                <span style="background:#ef4444"></span>
+                <span style="background:#f59e0b"></span>
+                <span style="background:#22c55e"></span>
+              </span>
+              <span>WebFig &middot; Routing &rarr; BGP (BIRD 3)</span>
+            </div>
+            <div class="wf-actions">
+              <button type="button" class="wf-btn primary" onclick="wfBgpTab('config')">Apply &amp; Reload BIRD 3</button>
+              <button type="button" class="wf-btn" onclick="wfBgpTab('sessions')">Soft Reload All BGP</button>
+              <button type="button" class="wf-btn" onclick="wfBgpTab('filters')">Filters (BIRD 3)</button>
+            </div>
+          </div>
+
+          <div class="wf-tabs">
+            <button type="button" class="wf-tab active" data-wf="sessions" onclick="wfBgpTab('sessions')">Sessions (Live)</button>
+            <button type="button" class="wf-tab" data-wf="conns" onclick="wfBgpTab('conns')">Connections</button>
+            <button type="button" class="wf-tab" data-wf="filters" onclick="wfBgpTab('filters')">Filters &amp; RTBH</button>
+            <button type="button" class="wf-tab" data-wf="routes" onclick="wfBgpTab('routes')">BIRD 3 Routes</button>
+            <button type="button" class="wf-tab" data-wf="config" onclick="wfBgpTab('config')">BIRD 3 Config</button>
+          </div>
+
+          <!-- Tab 1: Sessions (Live) -->
+          <div class="wf-pane active" id="wf-bgp-pane-sessions">
+            <div class="wf-kpi-row">
+              <div class="wf-kpi"><small>Engine</small><strong>BIRD 3.1.8</strong></div>
+              <div class="wf-kpi"><small>Router ID</small><strong>10.255.0.1</strong></div>
+              <div class="wf-kpi"><small>Established Peers</small><strong>2 / 2</strong></div>
+              <div class="wf-kpi"><small>Imported Prefixes</small><strong>942,180</strong></div>
+            </div>
+            <div class="table-wrap" style="margin:0">
+              <table>
+                <thead>
+                  <tr><th>Peer Name</th><th>State</th><th>Remote Address</th><th>Remote AS</th><th>In / Out Filter</th><th>Uptime</th><th>Prefixes</th></tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>peer-isp1</strong></td>
+                    <td><span style="color:#34d399;font-weight:700">Established</span></td>
+                    <td><code>198.51.100.1</code></td>
+                    <td><code>65000</code></td>
+                    <td><code>isp-in</code> / <code>isp-out</code></td>
+                    <td><code>12d 04:18:22</code></td>
+                    <td><code>942,150</code></td>
+                  </tr>
+                  <tr>
+                    <td><strong>peer-ix</strong></td>
+                    <td><span style="color:#34d399;font-weight:700">Established</span></td>
+                    <td><code>203.0.113.10</code></td>
+                    <td><code>131072</code></td>
+                    <td><code>ix-in</code> / <code>ix-out</code></td>
+                    <td><code>4d 11:02:09</code></td>
+                    <td><code>30</code></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Tab 2: Connections -->
+          <div class="wf-pane" id="wf-bgp-pane-conns">
+            <div class="table-wrap" style="margin:0">
+              <table>
+                <thead>
+                  <tr><th>Name</th><th>Instance</th><th>Local AS</th><th>Remote Address</th><th>Remote AS</th><th>In Filter</th><th>Out Filter</th><th>BFD</th></tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>peer-isp1</strong></td>
+                    <td><code>core-bgp</code></td>
+                    <td><code>65001</code></td>
+                    <td><code>198.51.100.1</code></td>
+                    <td><code>65000</code></td>
+                    <td><code>isp-in</code></td>
+                    <td><code>isp-out</code></td>
+                    <td>yes</td>
+                  </tr>
+                  <tr>
+                    <td><strong>peer-ix</strong></td>
+                    <td><code>core-bgp</code></td>
+                    <td><code>65001</code></td>
+                    <td><code>203.0.113.10</code></td>
+                    <td><code>131072</code></td>
+                    <td><code>ix-in</code></td>
+                    <td><code>ix-out</code></td>
+                    <td>no</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="wf-form-grid">
+              <div class="wf-field"><label>Name</label><input value="peer-isp1" readonly /></div>
+              <div class="wf-field"><label>Instance / Local AS</label><input value="core-bgp (AS 65001)" readonly /></div>
+              <div class="wf-field"><label>Remote Address / AS</label><input value="198.51.100.1 (AS 65000)" readonly /></div>
+              <div class="wf-field"><label>Input / Output Filter</label><input value="isp-in / isp-out" readonly /></div>
+              <div class="wf-field"><label>Hold Time / BFD</label><input value="180s / use-bfd=yes" readonly /></div>
+              <div class="wf-field"><label>Options</label><input value="next-hop-self, multihop, TCP MD5" readonly /></div>
+            </div>
+          </div>
+
+          <!-- Tab 3: Interactive Filters & RTBH Simulator -->
+          <div class="wf-pane" id="wf-bgp-pane-filters">
+            <div class="wf-form-grid" style="margin-top:0;align-items:end">
+              <div class="wf-field" style="grid-column:span 2">
+                <label>Pilih Contoh Rule RouterOS v7 (<code>/routing filter rule</code>) untuk melihat hasil render BIRD 3:</label>
+                <select id="doc-bgp-flt-sel" onchange="renderDocBgpFilter()">
+                  <option value="modify">1. Modify-Only Fallthrough (PR #152): set bgp-local-pref 200 lalu lanjut ke rule berikutnya</option>
+                  <option value="rtbh">2. RTBH Blackhole: if (dst in 203.0.113.77/32) { set blackhole yes; accept; }</option>
+                  <option value="default_in">3. Accept Default Route + Local-Pref 200 + Community</option>
+                  <option value="reject_else">4. Reject Prefix Privat + Else Accept</option>
+                </select>
+              </div>
+            </div>
+            <div class="code-wrap" style="margin:12px 0 0">
+              <div class="code-hdr"><span>RouterOS CLI &rarr; Generated BIRD 3 Filter</span><button class="copy-btn" onclick="copyBlock(this)">Salin</button></div>
+              <pre id="doc-bgp-flt-out"><code># RouterOS CLI:
+/routing filter rule add chain=isp-in rule="if (dst in 10.0.0.0/8) { set bgp-local-pref 200; }"
+/routing filter rule add chain=isp-in rule="if (dst in 10.0.0.0/8) { reject; }"
+
+# Generated BIRD 3 filter (modify-only falls through, tidak langsung accept):
+filter oros_chain_isp_in {
+    if (net.type = NET_IP4 &amp;&amp; net ~ [ 10.0.0.0/8+ ]) then {
+        bgp_local_pref = 200;
+    }
+    if (net.type = NET_IP4 &amp;&amp; net ~ [ 10.0.0.0/8+ ]) then {
+        reject;
+    }
+    reject;
+}</code></pre>
+            </div>
+            <div id="doc-bgp-flt-note" class="wf-lookup-res">
+              Rule modify-only tanpa <code>accept</code>/<code>reject</code> hanya mengubah atribut route lalu evaluasi berlanjut ke rule berikutnya di chain yang sama.
+            </div>
+          </div>
+
+          <!-- Tab 4: BIRD 3 Routes -->
+          <div class="wf-pane" id="wf-bgp-pane-routes">
+            <div class="table-wrap" style="margin:0">
+              <table>
+                <thead>
+                  <tr><th>Flags</th><th>Dst. Address</th><th>Gateway</th><th>AS Path</th><th>Local Pref</th><th>Peer / Protocol</th></tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong style="color:#34d399">DAb</strong></td>
+                    <td><code>0.0.0.0/0</code></td>
+                    <td><code>198.51.100.1</code></td>
+                    <td><code>65000</code></td>
+                    <td><code>200</code></td>
+                    <td><code>peer-isp1</code></td>
+                  </tr>
+                  <tr>
+                    <td><strong style="color:#34d399">DAb</strong></td>
+                    <td><code>103.10.66.0/24</code></td>
+                    <td><code>203.0.113.10</code></td>
+                    <td><code>131072 7713</code></td>
+                    <td><code>250</code></td>
+                    <td><code>peer-ix</code></td>
+                  </tr>
+                  <tr>
+                    <td><strong style="color:#f87171">DAbh</strong></td>
+                    <td><code>203.0.113.77/32</code></td>
+                    <td><code>blackhole</code></td>
+                    <td><code>65001</code></td>
+                    <td><code>300</code></td>
+                    <td><code>RTBH (RTD_BLACKHOLE)</code></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Tab 5: BIRD 3 Config -->
+          <div class="wf-pane" id="wf-bgp-pane-config">
+            <div class="code-wrap" style="margin:0">
+              <div class="code-hdr"><span>/etc/bird/bird.conf (auto-rendered + bird -p validated)</span><button class="copy-btn" onclick="copyBlock(this)">Salin</button></div>
+              <pre><code>router id 10.255.0.1;
+
+protocol bgp bgp_peer_isp1 {
+    description "peer-isp1";
+    local as 65001;
+    neighbor 198.51.100.1 as 65000;
+    hold time 180;
+    bfd on;
+    ipv4 {
+        import filter oros_chain_isp_in;
+        export filter oros_chain_isp_out;
+    };
+}
+
+include "/rw/etc/bird-custom.conf";</code></pre>
+            </div>
+          </div>
+        </div>
+
         <h3>Contoh Konfigurasi BGP (BIRD 3), Filter, MPLS LDP &amp; OSPF (FRR)</h3>
         <div class="code-wrap">
           <div class="code-hdr"><span>CLI</span><button class="copy-btn" onclick="copyBlock(this)">Salin</button></div>
@@ -1564,6 +1778,85 @@ sudo bash image/build-all-extra-pkgs.sh</code></pre>
         });
         grp.style.display = visible ? "block" : "none";
       });
+    }
+
+    function wfBgpTab(name) {
+      document.querySelectorAll("#wf-bgp-demo .wf-tab").forEach((b) => {
+        b.classList.toggle("active", b.dataset.wf === name);
+      });
+      document.querySelectorAll("#wf-bgp-demo .wf-pane").forEach((p) => {
+        p.classList.toggle("active", p.id === "wf-bgp-pane-" + name);
+      });
+    }
+
+    function renderDocBgpFilter() {
+      const sel = document.getElementById("doc-bgp-flt-sel").value;
+      const out = document.getElementById("doc-bgp-flt-out");
+      const note = document.getElementById("doc-bgp-flt-note");
+      const presets = {
+        modify: {
+          code: `# RouterOS CLI:
+/routing filter rule add chain=isp-in rule="if (dst in 10.0.0.0/8) { set bgp-local-pref 200; }"
+/routing filter rule add chain=isp-in rule="if (dst in 10.0.0.0/8) { reject; }"
+
+# Generated BIRD 3 filter (modify-only falls through, tidak langsung accept):
+filter oros_chain_isp_in {
+    if (net.type = NET_IP4 && net ~ [ 10.0.0.0/8+ ]) then {
+        bgp_local_pref = 200;
+    }
+    if (net.type = NET_IP4 && net ~ [ 10.0.0.0/8+ ]) then {
+        reject;
+    }
+    reject;
+}`,
+          note: "Rule modify-only tanpa accept/reject hanya mengubah atribut route lalu evaluasi berlanjut ke rule berikutnya di chain yang sama.",
+        },
+        rtbh: {
+          code: `# RouterOS CLI (RTBH Blackhole):
+/routing filter rule add chain=rtbh-out rule="if (dst in 203.0.113.77/32) { set blackhole yes; accept; }"
+
+# Generated BIRD 3 filter:
+filter oros_chain_rtbh_out {
+    if (net.type = NET_IP4 && net ~ [ 203.0.113.77/32 ]) then {
+        dest = RTD_BLACKHOLE;
+        accept;
+    }
+    reject;
+}`,
+          note: "set blackhole yes otomatis dirender menjadi dest = RTD_BLACKHOLE; di BIRD 3 dan tampil sebagai flag DAbh di tabel route.",
+        },
+        default_in: {
+          code: `# RouterOS CLI:
+/routing filter rule add chain=isp-in prefix=0.0.0.0/0 action=accept local-pref=200
+
+# Generated BIRD 3 filter:
+filter oros_chain_isp_in {
+    if (net.type = NET_IP4 && net ~ [ 0.0.0.0/0 ]) then {
+        bgp_local_pref = 200;
+        accept;
+    }
+    reject;
+}`,
+          note: "Menerima default route dari upstream ISP dengan local-pref 200 dan menolak prefix lain yang tidak cocok di akhir chain.",
+        },
+        reject_else: {
+          code: `# RouterOS CLI:
+/routing filter rule add chain=ix-in rule="if (dst in 192.168.0.0/16) { reject; } else { accept; }"
+
+# Generated BIRD 3 filter:
+filter oros_chain_ix_in {
+    if (net.type = NET_IP4 && net ~ [ 192.168.0.0/16+ ]) then {
+        reject;
+    } else {
+        accept;
+    }
+}`,
+          note: "Cabang else { accept | reject } dipertahankan secara eksplisit dan ekstraksi atribut dibatasi hanya pada cabang then.",
+        },
+      };
+      const p = presets[sel] || presets.modify;
+      out.querySelector("code").textContent = p.code;
+      note.textContent = p.note;
     }
 
     function wfCgnatTab(name) {

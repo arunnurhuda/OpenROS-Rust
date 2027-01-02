@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -179,18 +179,22 @@ fn run_curl_download_with_progress(
     args.push("600".into());
     args.push("-D".into());
     args.push(header_path.to_string_lossy().to_string());
-    args.push("-o".into());
-    args.push(part_path.to_string_lossy().to_string());
     push_url(&mut args, url)?;
 
     state.state = 2;
     state.status = format!("connecting to download {label}...");
     on_progress(state);
 
-    let mut child = Command::new(curl)
+    crate::downloader::create_writable(&header_path)
+        .map_err(|e| format!("create download header file failed: {e}"))?;
+    let part = fs::File::create(part_path).map_err(|e| {
+        let _ = fs::remove_file(&header_path);
+        format!("create {label} download failed: {e}")
+    })?;
+    let mut child = crate::downloader::command(curl)
         .args(&args)
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .stdout(part)
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| {
@@ -1045,7 +1049,7 @@ pub fn check_for_updates_with_progress(
     args.push("30".into());
     push_url(&mut args, &url)?;
 
-    let out = Command::new(curl)
+    let out = crate::downloader::command(curl)
         .args(&args)
         .output()
         .map_err(|e| format!("failed to run curl: {e}"))?;
@@ -1184,7 +1188,7 @@ fn verify_checksum(
         "--".into(),
         state.sha256_url.clone(),
     ]);
-    let out = Command::new(curl)
+    let out = crate::downloader::command(curl)
         .args(&args)
         .output()
         .map_err(|e| format!("failed to download SHA256SUMS: {e}"))?;
@@ -1665,6 +1669,111 @@ fn verify_signed_package(package: &Path, pubkey: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
+
+    /// RFC 8032 test 1 secret key and the packages built from it at run time.
+    fn signed_package(dir: &Path, name: &str, edit: &str) {
+        let run = |cmd: &str| {
+            let ok = Command::new("sh")
+                .args(["-ec", cmd])
+                .current_dir(dir)
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "{cmd}");
+        };
+        run(&format!(
+            "printf 'KIND=extra\\nNAME=demo\\n' > manifest.env; echo payload > demo.sqfs; \
+             sha256sum demo.sqfs manifest.env > SHA256SUMS; \
+             openssl pkeyutl -sign -inkey key.pem -rawin -in SHA256SUMS -out SHA256SUMS.sig; \
+             {edit}; tar -cf files/{name} manifest.env SHA256SUMS SHA256SUMS.sig demo.sqfs $(ls extra 2>/dev/null)"
+        ));
+    }
+
+    #[test]
+    fn only_signed_uploads_are_staged() {
+        let root = std::env::temp_dir().join(format!("openros-upload-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let files = root.join("files");
+        fs::create_dir_all(&files).unwrap();
+        let keys = Command::new("sh")
+            .args([
+                "-ec",
+                "openssl genpkey -algorithm ED25519 -out key.pem; \
+                 openssl pkey -in key.pem -pubout -outform DER | tail -c 32 > key.pub",
+            ])
+            .current_dir(&root)
+            .status()
+            .unwrap();
+        assert!(keys.success());
+        let mut paths = PackagePaths::from_files_dir(&files);
+        paths.pubkey = root.join("key.pub");
+        let staged = paths.upgrade_dir.join("good.orospkg");
+
+        signed_package(&root, "good.orospkg", "true");
+        let good = fs::read(files.join("good.orospkg")).unwrap();
+        for (edit, reason) in [
+            ("echo x >> demo.sqfs", "do not match"),
+            ("echo x > extra", "do not match"),
+            ("echo x >> SHA256SUMS", "signature"),
+            (": > SHA256SUMS.sig", "not signed"),
+        ] {
+            signed_package(&root, "bad.orospkg", edit);
+            let err = stage_uploaded_packages(&paths).unwrap_err();
+            assert!(
+                err.contains("bad.orospkg") && err.contains(reason),
+                "{edit}: {err}"
+            );
+            // One bad upload keeps everything in place.
+            assert_eq!(fs::read(files.join("good.orospkg")).unwrap(), good);
+            assert_eq!(fs::read_dir(&paths.upgrade_dir).unwrap().count(), 0);
+            let _ = fs::remove_file(root.join("extra"));
+        }
+
+        // A file hidden behind the end-of-archive block.
+        signed_package(&root, "bad.orospkg", "true");
+        assert!(
+            Command::new("sh")
+                .args(["-ec", "echo x > grub.cfg; tar -cf tail.tar grub.cfg"])
+                .current_dir(&root)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let mut bytes = fs::read(files.join("bad.orospkg")).unwrap();
+        let end = (0..bytes.len() / 512)
+            .find(|i| bytes[i * 512..(i + 1) * 512].iter().all(|&b| b == 0))
+            .unwrap()
+            * 512;
+        bytes.truncate(end + 512);
+        bytes.extend(fs::read(root.join("tail.tar")).unwrap());
+        fs::write(files.join("bad.orospkg"), bytes).unwrap();
+        let err = stage_uploaded_packages(&paths).unwrap_err();
+        assert!(err.contains("after the end"), "{err}");
+
+        // Two system images at once are refused.
+        let system = "sed -i 's/KIND=extra/KIND=system/' manifest.env; \
+                      sha256sum demo.sqfs manifest.env > SHA256SUMS; \
+                      openssl pkeyutl -sign -inkey key.pem -rawin -in SHA256SUMS -out SHA256SUMS.sig";
+        signed_package(&root, "bad.orospkg", system);
+        fs::copy(files.join("bad.orospkg"), files.join("bad2.orospkg")).unwrap();
+        let err = stage_uploaded_packages(&paths).unwrap_err();
+        assert!(err.contains("only one system package"), "{err}");
+        fs::remove_file(files.join("bad2.orospkg")).unwrap();
+
+        fs::remove_file(files.join("bad.orospkg")).unwrap();
+        fs::rename(files.join("good.orospkg"), root.join("outside")).unwrap();
+        std::os::unix::fs::symlink(root.join("outside"), files.join("good.orospkg")).unwrap();
+        let err = stage_uploaded_packages(&paths).unwrap_err();
+        assert!(err.contains("not a regular file"), "{err}");
+
+        fs::remove_file(files.join("good.orospkg")).unwrap();
+        fs::rename(root.join("outside"), files.join("good.orospkg")).unwrap();
+        assert_eq!(stage_uploaded_packages(&paths).unwrap(), ["good.orospkg"]);
+        assert_eq!(fs::read(&staged).unwrap(), good);
+        assert!(!files.join("good.orospkg").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
 
     /// RFC 8032 test 1 secret key and the packages built from it at run time.
     fn signed_package(dir: &Path, name: &str, edit: &str) {

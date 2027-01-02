@@ -354,7 +354,11 @@ curl -k -X POST -u admin: -H "X-OpenROS-Request: 1" https://192.168.88.1/rest/sy
 
 ---
 
-## 11. Security Hardening, Hardware/WWAN, Adaptive Memory, RoMON & Portal Web (v0.8.5–v0.9.0)
+## 11. Security Hardening, Hardware/WWAN, Adaptive Memory, RoMON & Portal Web (v0.8.5–v0.9.0+)
+
+- **Pembaruan Pasca-`v0.9.0` (`main` / Persiapan `v0.9.1` — PR #100–#155)**:
+  - **Paritas DNS, IPv6 Mangle & VRF (PR #153–#155, oleh @mandelaxx)**: Entri `/ip dns static` A/AAAA ganda dengan nama sama dijawab bersama dengan TTL default RouterOS `86400s` (`1d`), dukungan penuh aksi/matcher IPv6 mangle (`mark-connection`/`mark-packet`/`mark-routing`, `connection-mark`/`packet-mark`/`routing-mark`, `no-mark` & negasi `!`), serta alokasi otomatis routing table ID unik untuk setiap VRF mulai `100` dengan validasi ID reserved/duplikat sebelum netlink.
+  - **Hardening Lanjutan (PR #100, #103, #114, #115, #117, #123, #130, #132, #136, #140, #141, #143, #145, #150, oleh @dulcode)**: Enkripsi layanan manajemen & kunci HTTPS unik per router baru, batas koneksi per-sumber & timeout pra-login, streaming upload file REST langsung ke disk, default WAN drop untuk IPv6 LAN serta VLAN/PPPoE di port WAN, isolasi per-rule saat hostname firewall gagal resolve, hak `policy` wajib untuk manajemen paket, unprivileged downloader untuk mail & security lookup, pembatasan admin/SSH cloud-init, direktori SSH key milik root, interface nonaktif dengan DHCP client tetap down, penghapusan akun PPP tanpa password dari file login, serta validasi ketat UPS/RADIUS/interface/queue/OSPF.
 
 - **Security Baseline & Major Feature Update (`v0.9.0` — 80/80 Security Audit Remediation + PR #38–#152)**:
   - **Tanda Tangan Paket Ed25519 & Plaintext LAN Gate (PR #54, #81)**: Seluruh paket `.orospkg` (core maupun extra) kini ditandatangani dengan Ed25519 (`SHA256SUMS.sig`) dan diverifikasi *fail-closed* oleh `openros-verify` di initramfs; listener plaintext `www`/`api`/`winbox` menerapkan gerbang provisioning LAN saat first-boot.

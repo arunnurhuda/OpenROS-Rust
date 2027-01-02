@@ -521,7 +521,7 @@
         <a class="sb-link" href="#hotspot">Hotspot (Captive Portal)</a>
         <a class="sb-link" href="#firewall-qos">Firewall, Conntrack &amp; Queues</a>
         <a class="sb-link" href="#cgnat-pba">CGNAT — Deterministic PBA (WebFig)</a>
-        <a class="sb-link" href="#routing">Routing Hybrid — BGP (BIRD 3) &amp; FRR</a>
+        <a class="sb-link" href="#routing">Routing Hybrid — BGP (BIRD 3) &amp; MPLS (FRR)</a>
         <a class="sb-link" href="#vpn-cert">Accel-PPP BRAS, VPN &amp; Certificates</a>
         <a class="sb-link" href="#capsman">CAPsMAN Wireless Controller</a>
       </div>
@@ -1279,6 +1279,188 @@ include "/rw/etc/bird-custom.conf";</code></pre>
           </div>
         </div>
 
+        <h3>Simulasi Tampilan WebFig: <code>Routing &rarr; MPLS / LDP (FRR)</code></h3>
+        <p>
+          Untuk backbone ISP &amp; L2/L3VPN, OpenROS-Rust menjalankan <strong>FRR (<code>zebra</code> + <code>ldpd</code>)</strong>
+          dengan forwarding MPLS langsung di kernel Linux (<code>mpls_router</code>, <code>mpls_iptunnel</code>, <code>net.mpls.platform_labels</code>).
+          Klik kelima tab di bawah ini untuk melihat alur kerja menu <strong>Routing &rarr; MPLS / LDP (FRR)</strong> di WebFig:
+        </p>
+
+        <div class="wf-mock" id="wf-mpls-demo">
+          <div class="wf-bar">
+            <div class="wf-title">
+              <span class="wf-dots">
+                <span style="background:#ef4444"></span>
+                <span style="background:#f59e0b"></span>
+                <span style="background:#22c55e"></span>
+              </span>
+              <span>WebFig &middot; Routing &rarr; MPLS / LDP (FRR)</span>
+            </div>
+            <div class="wf-actions">
+              <button type="button" class="wf-btn primary" onclick="wfMplsTab('config')">Apply &amp; Reload FRR</button>
+              <button type="button" class="wf-btn" onclick="wfMplsTab('neighbors')">Clear LDP Neighbors</button>
+            </div>
+          </div>
+
+          <div class="wf-tabs">
+            <button type="button" class="wf-tab active" data-wf="ldp" onclick="wfMplsTab('ldp')">LDP &amp; Interfaces</button>
+            <button type="button" class="wf-tab" data-wf="neighbors" onclick="wfMplsTab('neighbors')">LDP Neighbors (Live)</button>
+            <button type="button" class="wf-tab" data-wf="fib" onclick="wfMplsTab('fib')">Forwarding Table</button>
+            <button type="button" class="wf-tab" data-wf="filters" onclick="wfMplsTab('filters')">LDP Filters</button>
+            <button type="button" class="wf-tab" data-wf="config" onclick="wfMplsTab('config')">FRR Config &amp; Kernel</button>
+          </div>
+
+          <!-- Tab 1: LDP Instance & Interfaces -->
+          <div class="wf-pane active" id="wf-mpls-pane-ldp">
+            <div class="table-wrap" style="margin:0">
+              <table>
+                <thead>
+                  <tr><th>LSR ID</th><th>Transport Address</th><th>Interface</th><th>MPLS MTU</th><th>Input</th><th>Hello / Hold</th><th>Loop Detect</th></tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong><code>10.255.0.1</code></strong></td>
+                    <td><code>10.255.0.1</code></td>
+                    <td><code>ether1</code></td>
+                    <td><code>1508</code></td>
+                    <td><span style="color:#34d399;font-weight:700">yes</span></td>
+                    <td><code>5s / 15s</code></td>
+                    <td>yes</td>
+                  </tr>
+                  <tr>
+                    <td><strong><code>10.255.0.1</code></strong></td>
+                    <td><code>10.255.0.1</code></td>
+                    <td><code>ether2</code></td>
+                    <td><code>1508</code></td>
+                    <td><span style="color:#34d399;font-weight:700">yes</span></td>
+                    <td><code>5s / 15s</code></td>
+                    <td>yes</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="wf-form-grid">
+              <div class="wf-field"><label>LSR ID (Loopback)</label><input value="10.255.0.1" readonly /></div>
+              <div class="wf-field"><label>Transport Address</label><input value="10.255.0.1" readonly /></div>
+              <div class="wf-field"><label>MPLS Interface &amp; MTU</label><input value="ether1 (1508 bytes)" readonly /></div>
+              <div class="wf-field"><label>Hop Limit / Loop Detect</label><input value="255 / loop-detect=yes" readonly /></div>
+            </div>
+          </div>
+
+          <!-- Tab 2: LDP Neighbors (Live) -->
+          <div class="wf-pane" id="wf-mpls-pane-neighbors">
+            <div class="wf-kpi-row">
+              <div class="wf-kpi"><small>Daemon</small><strong>FRR ldpd</strong></div>
+              <div class="wf-kpi"><small>LSR ID</small><strong>10.255.0.1</strong></div>
+              <div class="wf-kpi"><small>LDP Neighbors</small><strong>2 OPERATIONAL</strong></div>
+              <div class="wf-kpi"><small>Kernel Labels</small><strong>1,048,575</strong></div>
+            </div>
+            <div class="table-wrap" style="margin:0">
+              <table>
+                <thead>
+                  <tr><th>Peer LSR ID</th><th>State</th><th>Transport Address</th><th>Interface</th><th>Uptime</th><th>Labels Rx / Tx</th></tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong><code>10.255.0.2:0</code></strong></td>
+                    <td><span style="color:#34d399;font-weight:700">OPERATIONAL</span></td>
+                    <td><code>10.255.0.2</code></td>
+                    <td><code>ether1</code></td>
+                    <td><code>6d 09:41:10</code></td>
+                    <td><code>24 / 24</code></td>
+                  </tr>
+                  <tr>
+                    <td><strong><code>10.255.0.3:0</code></strong></td>
+                    <td><span style="color:#34d399;font-weight:700">OPERATIONAL</span></td>
+                    <td><code>10.255.0.3</code></td>
+                    <td><code>ether2</code></td>
+                    <td><code>6d 09:38:52</code></td>
+                    <td><code>18 / 24</code></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Tab 3: MPLS Forwarding Table (FIB) -->
+          <div class="wf-pane" id="wf-mpls-pane-fib">
+            <div class="table-wrap" style="margin:0">
+              <table>
+                <thead>
+                  <tr><th>In Label / FEC</th><th>Operation</th><th>Out Label</th><th>Next Hop</th><th>Out Interface</th></tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><code>16</code> (FEC <code>10.255.0.4/32</code>)</td>
+                    <td><strong>SWAP</strong></td>
+                    <td><code>24</code></td>
+                    <td><code>10.10.0.2</code></td>
+                    <td><code>ether1</code></td>
+                  </tr>
+                  <tr>
+                    <td><code>17</code> (FEC <code>10.255.0.2/32</code>)</td>
+                    <td><strong>POP (PHP / imp-null)</strong></td>
+                    <td><code>implicit-null</code></td>
+                    <td><code>10.10.0.2</code></td>
+                    <td><code>ether1</code></td>
+                  </tr>
+                  <tr>
+                    <td><code>10.255.0.4/32</code> (IPv4 Ingress)</td>
+                    <td><strong>PUSH</strong></td>
+                    <td><code>24</code></td>
+                    <td><code>10.10.0.2</code></td>
+                    <td><code>ether1</code></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Tab 4: Interactive LDP Filters -->
+          <div class="wf-pane" id="wf-mpls-pane-filters">
+            <div class="wf-form-grid" style="margin-top:0;align-items:end">
+              <div class="wf-field" style="grid-column:span 2">
+                <label>Pilih Pola Filter LDP (<code>/mpls ldp accept-filter</code> &amp; <code>advertise-filter</code>):</label>
+                <select id="doc-mpls-flt-sel" onchange="renderDocMplsFilter()">
+                  <option value="loopback">1. Best Practice ISP: Distribusikan label hanya untuk Loopback /32 (10.255.0.0/24)</option>
+                  <option value="all">2. Lab / Default: Terima &amp; iklankan seluruh prefix IGP (0.0.0.0/0)</option>
+                </select>
+              </div>
+            </div>
+            <div class="code-wrap" style="margin:12px 0 0">
+              <div class="code-hdr"><span>RouterOS CLI &rarr; LDP Label Filtering</span><button class="copy-btn" onclick="copyBlock(this)">Salin</button></div>
+              <pre id="doc-mpls-flt-out"><code># Hanya distribusikan label LDP untuk blok loopback router (hemat tabel LIB/LFIB):
+/mpls ldp advertise-filter add prefix=10.255.0.0/24 advertise=yes
+/mpls ldp advertise-filter add prefix=0.0.0.0/0 advertise=no
+/mpls ldp accept-filter add prefix=10.255.0.0/24 accept=yes
+/mpls ldp accept-filter add prefix=0.0.0.0/0 accept=no</code></pre>
+            </div>
+            <div id="doc-mpls-flt-note" class="wf-lookup-res">
+              Direkomendasikan di jaringan ISP produksi: cukup beri label pada IP loopback router PE/P (<code>/32</code>) agar tabel LFIB tetap kecil dan stabil.
+            </div>
+          </div>
+
+          <!-- Tab 5: FRR Config & Kernel -->
+          <div class="wf-pane" id="wf-mpls-pane-config">
+            <div class="code-wrap" style="margin:0">
+              <div class="code-hdr"><span>/etc/frr/frr.conf (managed block) &amp; Linux MPLS Kernel</span><button class="copy-btn" onclick="copyBlock(this)">Salin</button></div>
+              <pre><code># Auto-configured Linux kernel sysctl by openrosd:
+net.mpls.platform_labels = 1048575
+net.mpls.conf.ether1.input = 1
+
+# Managed block in /etc/frr/frr.conf (reloaded via vtysh -b):
+mpls ldp
+ router-id 10.255.0.1
+ address-family ipv4
+  discovery transport-address 10.255.0.1
+  interface ether1
+  interface ether2
+ exit-address-family
+!</code></pre>
+            </div>
+          </div>
+        </div>
+
         <h3>Contoh Konfigurasi BGP (BIRD 3), Filter, MPLS LDP &amp; OSPF (FRR)</h3>
         <div class="code-wrap">
           <div class="code-hdr"><span>CLI</span><button class="copy-btn" onclick="copyBlock(this)">Salin</button></div>
@@ -1778,6 +1960,34 @@ sudo bash image/build-all-extra-pkgs.sh</code></pre>
         });
         grp.style.display = visible ? "block" : "none";
       });
+    }
+
+    function wfMplsTab(name) {
+      document.querySelectorAll("#wf-mpls-demo .wf-tab").forEach((b) => {
+        b.classList.toggle("active", b.dataset.wf === name);
+      });
+      document.querySelectorAll("#wf-mpls-demo .wf-pane").forEach((p) => {
+        p.classList.toggle("active", p.id === "wf-mpls-pane-" + name);
+      });
+    }
+
+    function renderDocMplsFilter() {
+      const sel = document.getElementById("doc-mpls-flt-sel").value;
+      const out = document.getElementById("doc-mpls-flt-out");
+      const note = document.getElementById("doc-mpls-flt-note");
+      if (sel === "all") {
+        out.querySelector("code").textContent = `# Mode lab — terima & iklankan label untuk seluruh prefix IGP:
+/mpls ldp advertise-filter add prefix=0.0.0.0/0 advertise=yes
+/mpls ldp accept-filter add prefix=0.0.0.0/0 accept=yes`;
+        note.textContent = "Cocok untuk lab/pengujian cepat agar seluruh prefix OSPF langsung mendapat binding label LDP.";
+      } else {
+        out.querySelector("code").textContent = `# Hanya distribusikan label LDP untuk blok loopback router (hemat tabel LIB/LFIB):
+/mpls ldp advertise-filter add prefix=10.255.0.0/24 advertise=yes
+/mpls ldp advertise-filter add prefix=0.0.0.0/0 advertise=no
+/mpls ldp accept-filter add prefix=10.255.0.0/24 accept=yes
+/mpls ldp accept-filter add prefix=0.0.0.0/0 accept=no`;
+        note.textContent = "Direkomendasikan di jaringan ISP produksi: cukup beri label pada IP loopback router PE/P (/32) agar tabel LFIB tetap kecil dan stabil.";
+      }
     }
 
     function wfBgpTab(name) {

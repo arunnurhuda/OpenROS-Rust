@@ -190,6 +190,13 @@ Mulai **v0.4.1**, OpenROS-Rust menjalankan arsitektur **Hybrid Routing**:
   - **RTBH Blackhole**: `set blackhole yes` otomatis dirender menjadi `dest = RTD_BLACKHOLE;` di BIRD 3.
   - **Aksi Live**: Klik **Apply & Reload BIRD 3** (validasi `bird -p` + `birdc configure`) untuk menerapkan perubahan tanpa memutus sesi BGP yang sedang aktif.
 
+### 6.2 MPLS / LDP (FRR) di WebFig & Kernel Linux
+- **Tab Utama di WebFig (`Routing → MPLS / LDP (FRR)`):**
+  1. **LDP Instance & Interfaces**: Konfigurasi `lsr-id`, `transport-addresses`, `loop-detect`, `mpls-mtu` (disarankan `>= 1508` untuk 1–2 label), dan `input=yes` (otomatis menyetel `net.mpls.conf.<if>.input=1` & `net.mpls.platform_labels=1048575`).
+  2. **LDP Neighbors (Live) & Forwarding Table**: Memantau neighbor `OPERATIONAL` serta tabel label switching (PUSH/SWAP/POP PHP) langsung dari kernel MPLS FIB (`ip -M route show`).
+  3. **Accept / Advertise Filters**: Membatasi distribusi label LDP (best practice ISP: hanya blok loopback `/32` router PE/P).
+  4. **FRR Daemons & Config**: Pratinjau managed block `/etc/frr/frr.conf` + tombol **Apply & Reload FRR** (`vtysh -b`).
+
 ```text
 # BGP (otomatis dirender ke BIRD 3)
 /routing bgp instance add name=core-bgp as=65001 router-id=10.255.0.1

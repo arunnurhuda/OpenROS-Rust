@@ -572,7 +572,14 @@ Thank you to our sponsors for supporting the development of **OpenROS-Rust**:
       <strong>ArvoCloud</strong><br />
       <a href="https://www.arvocloud.net">arvocloud.net</a>
     </td>
-    <td align="center" width="25%"></td>
+    <td align="center" width="25%">
+      <a href="https://vtnet.id" target="_blank">
+        <img src="sponsor/vtnet.png" alt="VTNet Access" height="60" />
+      </a>
+      <br />
+      <strong>VTNet Access</strong><br />
+      <a href="https://vtnet.id">vtnet.id</a>
+    </td>
     <td align="center" width="25%"></td>
   </tr>
 </table>

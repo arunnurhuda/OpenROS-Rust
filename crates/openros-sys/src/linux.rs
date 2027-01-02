@@ -2314,6 +2314,10 @@ pub mod native {
             self.set_address(id_or_index, None, None, None, Some(disabled), None)
         }
 
+        fn list_configured_routes(&self) -> Vec<RouteRecord> {
+            self.shadow.list_routes()
+        }
+
         fn list_routes(&self) -> Vec<RouteRecord> {
             let shadow_routes = self.shadow.list_routes();
             let Ok(kernel_routes) = self.recent_kernel_ipv4_routes() else {

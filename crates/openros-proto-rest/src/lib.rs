@@ -6445,6 +6445,10 @@ mod tests {
                 protocol: "bgp".into(),
                 disabled: false,
                 comment: String::new(),
+                scope: 30,
+                target_scope: 10,
+                check_gateway: String::new(),
+                active: true,
             })
             .collect();
         let page =

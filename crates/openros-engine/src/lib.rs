@@ -139,6 +139,7 @@ impl<B: SystemBackend> Engine<B> {
 
     /// Create an engine backed by a persistent [`ConfigStore`], restoring saved state if present.
     pub fn with_store(mut backend: B, store: ConfigStore) -> Result<Self, String> {
+        openros_firewall::names::use_store(store.path().with_extension("names"));
         let restored = if let Some(saved) = store.load()? {
             backend.restore(saved)?;
             true
@@ -316,6 +317,7 @@ impl<B: SystemBackend> Engine<B> {
             let uname = fields.get("name").cloned().unwrap_or_default();
             protect_user_credentials(&uname, &mut fields);
         }
+        check_firewall_names(table, &fields)?;
         let validate_rt = table.starts_with("routing/") || table.starts_with("mpls/");
         let before = validate_rt.then(|| self.backend.snapshot());
         let id = self.backend.add_generic(table, fields)?;
@@ -357,6 +359,7 @@ impl<B: SystemBackend> Engine<B> {
                 protect_user_credentials(&uname, &mut fields);
             }
         }
+        check_firewall_names(table, &fields)?;
         let validate_rt = table.starts_with("routing/") || table.starts_with("mpls/");
         let before = validate_rt.then(|| self.backend.snapshot());
         self.backend.set_generic(table, id, fields)?;
@@ -1292,6 +1295,9 @@ impl<B: SystemBackend> Engine<B> {
                 if !is_read_only_verb {
                     let (_, kv_check) = parse_args(&args);
                     self.validate_fields(&menu_path, &kv_check)?;
+                }
+                if matches!(v.as_str(), "add" | "set") {
+                    check_firewall_names(&menu_path, &parse_args(&args).1)?;
                 }
 
                 // [J-02] Include `sign` so signed certificate metadata persists across restarts
@@ -2291,8 +2297,12 @@ impl<B: SystemBackend> Engine<B> {
                     "Flags: X - DISABLED (/{path} [RouterOS 7.24.8 schema])"
                 )];
                 for (i, r) in rows.iter_mut().enumerate() {
+                    let pending = awaits_host_name(path, r);
                     let flag = if r.get("disabled").map(String::as_str) == Some("yes") {
                         "X"
+                    } else if pending {
+                        r.insert("invalid".into(), openros_firewall::names::UNRESOLVED.into());
+                        "I"
                     } else {
                         " "
                     };
@@ -7909,7 +7919,23 @@ impl<B: SystemBackend> Engine<B> {
                 let mut rows = Vec::new();
                 let mut lines = vec![format!("Flags: X - DISABLED ({table})")];
                 for (i, r) in rules.iter().enumerate() {
-                    let flag = if r.disabled { "X" } else { " " };
+                    // Left out of the kernel until its host name resolves.
+                    let pending = !r.disabled
+                        && ["src-address", "dst-address"].iter().any(|k| {
+                            r.params
+                                .get(*k)
+                                .is_some_and(|v| openros_firewall::names::is_pending(v, false))
+                        });
+                    let flag = if r.disabled {
+                        "X"
+                    } else if pending {
+                        "I"
+                    } else {
+                        " "
+                    };
+                    if pending {
+                        lines.push(format!(" ;;; {}", openros_firewall::names::UNRESOLVED));
+                    }
                     let extra: Vec<String> =
                         r.params.iter().map(|(k, v)| format!("{k}={v}")).collect();
                     let extra_str = if extra.is_empty() {
@@ -7935,6 +7961,9 @@ impl<B: SystemBackend> Engine<B> {
                     );
                     if !r.comment.is_empty() {
                         row.insert("comment".into(), r.comment.clone());
+                    }
+                    if pending {
+                        row.insert("invalid".into(), openros_firewall::names::UNRESOLVED.into());
                     }
                     row.insert("packets".into(), pkts.to_string());
                     row.insert("bytes".into(), bytes.to_string());
@@ -11275,9 +11304,13 @@ impl<B: SystemBackend> Engine<B> {
                     self.inject_queue_stats(path, &mut rows);
                 }
                 let mut lines = vec![format!("Flags: X - DISABLED (/{path})")];
-                for (i, r) in rows.iter().enumerate() {
+                for (i, r) in rows.iter_mut().enumerate() {
+                    let pending = awaits_host_name(path, r);
                     let flag = if r.get("disabled").map(String::as_str) == Some("yes") {
                         "X"
+                    } else if pending {
+                        r.insert("invalid".into(), openros_firewall::names::UNRESOLVED.into());
+                        "I"
                     } else {
                         " "
                     };
@@ -15689,6 +15722,39 @@ fn apply_forwarding_at(
     }
 }
 
+/// Refuse a new or changed firewall address whose host name does not resolve, so that a typing
+/// mistake does not become a rule that silently waits.
+fn check_firewall_names(menu_path: &str, kv: &BTreeMap<String, String>) -> Result<(), String> {
+    let v6 = menu_path.starts_with("ipv6/firewall/");
+    let keys: &[&str] = match menu_path {
+        "ipv6/firewall/address-list" => &["address"],
+        "ip/firewall/address-list" => return Ok(()),
+        p if p.starts_with("ip/firewall/") || v6 => &["src-address", "dst-address"],
+        _ => return Ok(()),
+    };
+    let wanted = keys
+        .iter()
+        .filter_map(|key| kv.get(*key))
+        .map(|value| value.trim().trim_start_matches('!'))
+        .filter(|name| openros_firewall::names::is_host_name(name))
+        .map(str::to_string)
+        .collect();
+    openros_firewall::names::check(&wanted, v6)
+}
+
+/// Whether an IPv6 firewall row is left out of the kernel until its host name resolves.
+fn awaits_host_name(path: &str, row: &BTreeMap<String, String>) -> bool {
+    let keys: &[&str] = match path {
+        "ipv6/firewall/address-list" => &["address"],
+        p if p.starts_with("ipv6/firewall/") => &["src-address", "dst-address"],
+        _ => &[],
+    };
+    keys.iter().any(|k| {
+        row.get(*k)
+            .is_some_and(|v| openros_firewall::names::is_pending(v, true))
+    })
+}
+
 /// [J-03] Re-apply saved `/ip/settings` and `/ipv6/settings` sysctls on boot/daemon startup.
 pub fn apply_ip_and_ipv6_settings_from_snapshot(snap: &openros_sys::StateSnapshot) {
     if let Some(row) = snap
@@ -17417,6 +17483,52 @@ pub fn system_software_id() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_firewall_rule_needs_a_name_that_resolves() {
+        let mut engine = Engine::new(openros_sys::MockBackend::new());
+        for command in [
+            "/ip firewall filter add chain=input src-address=nowhere.invalid action=drop",
+            "/ipv6 firewall filter add chain=input src-address=!nowhere.invalid action=drop",
+        ] {
+            let err = engine.execute(command, "admin").unwrap_err();
+            assert!(err.starts_with("host name does not resolve"), "{err}");
+        }
+        engine
+            .backend_mut()
+            .add_generic(
+                "ipv6/firewall/filter",
+                BTreeMap::from([
+                    ("chain".to_string(), "input".to_string()),
+                    ("src-address".to_string(), "nowhere.invalid".to_string()),
+                ]),
+            )
+            .unwrap();
+        let fields = BTreeMap::from([("dst-address".to_string(), "nowhere.invalid".to_string())]);
+        let err = engine
+            .add_generic_entry("ipv6/firewall/filter", fields.clone())
+            .unwrap_err();
+        assert!(err.starts_with("host name does not resolve"), "{err}");
+        let err = engine
+            .set_generic_entry("ip/firewall/filter", "*1", fields)
+            .unwrap_err();
+        assert!(err.starts_with("host name does not resolve"), "{err}");
+        openros_firewall::render_nftables(&engine.backend().snapshot()).unwrap();
+        let out = engine
+            .execute("/ipv6 firewall filter print", "admin")
+            .unwrap();
+        assert!(
+            out.rows.iter().any(|r| r.contains_key("invalid")),
+            "{}",
+            out.text
+        );
+        engine
+            .execute(
+                "/ip firewall filter add chain=input src-address=localhost action=drop",
+                "admin",
+            )
+            .unwrap();
+    }
 
     #[test]
     fn forwarding_waits_for_a_loaded_firewall() {

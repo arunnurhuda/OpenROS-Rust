@@ -1559,6 +1559,15 @@ pub fn handle_http_request<B: SystemBackend + 'static>(
 
     // Generic table CRUD for WebFig extra-package panels: /rest/generic/<table_path>[/<id>]
     if let Some(rest_table) = menu_path.strip_prefix("generic/") {
+        // What the updater knows about a release is not for a client to write.
+        let table: Vec<&str> = rest_table.split('/').filter(|p| !p.is_empty()).collect();
+        if req.method != "GET" && table.starts_with(&["system", "package"]) {
+            return HttpResponse::json(
+                403,
+                "Forbidden",
+                &json!({"error": 403, "message": "package state is read-only here"}),
+            );
+        }
         return handle_generic_rest(&req.method, rest_table, &req.body, engine, &actor);
     }
 
@@ -2199,6 +2208,22 @@ pub fn handle_http_request<B: SystemBackend + 'static>(
             .and_then(|v| v.as_str())
             .map(str::trim)
             .filter(|s| matches!(*s, "long-term" | "stable" | "testing" | "development"));
+
+        // Checking is open; anything that changes software, or the channel it comes
+        // from, needs the policy right.
+        {
+            let g = engine.lock().expect("engine mutex poisoned");
+            let moves_channel = req_channel.is_some_and(|c| c != g.package_update_state().channel);
+            if (action != "check" || moves_channel)
+                && !g.actor_has_policy(&actor, openros_auth::Policy::Policy)
+            {
+                return HttpResponse::json(
+                    403,
+                    "Forbidden",
+                    &json!({"error": 403, "message": "not enough permissions (requires policy)"}),
+                );
+            }
+        }
 
         if action == "cancel" {
             let _ = openros_engine::packages::cancel_active_update_job();
@@ -3895,6 +3920,12 @@ async fn handle_streaming_exec<B: SystemBackend + 'static, S: AsyncWriteExt + Un
         let g = engine.lock().expect("engine mutex poisoned");
         g.backend().backend_name() == "mock"
     };
+    // Downloading and installing go through the policy check of the engine: without the
+    // right, the command is left to it and answered with its refusal.
+    let may_change_software = engine
+        .lock()
+        .expect("engine mutex poisoned")
+        .actor_has_policy(&actor, openros_auth::Policy::Policy);
     // Live commands (ping, torch, package downloads) keep scrolling; everything else is a
     // finished result that WebFig may show one screen at a time.
     let live_hdr = if exec_is_live(&cmd, is_mock) {
@@ -3908,6 +3939,7 @@ async fn handle_streaming_exec<B: SystemBackend + 'static, S: AsyncWriteExt + Un
     send(stream, hdr.as_bytes()).await?;
     if !is_mock
         && let Some(action) = openros_engine::packages::parse_update_stream_action(&cmd, &[])
+        && (may_change_software || action == "check")
     {
         let is_check = action == "check";
         let is_install = action == "install";

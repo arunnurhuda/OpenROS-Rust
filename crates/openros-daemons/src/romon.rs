@@ -1445,11 +1445,16 @@ mod tests {
         }
 
         fn write_executable(&self, name: &str, body: &str) -> std::path::PathBuf {
-            use std::os::unix::fs::PermissionsExt;
             let path = self.0.join(name);
-            std::fs::write(&path, body).expect("write mock script");
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
-                .expect("chmod +x mock script");
+            // Written by a child process: a test forking in parallel could inherit a descriptor
+            // opened here for writing, and running the script then fails with "text file busy".
+            let status = Command::new("sh")
+                .args(["-c", "printf %s \"$2\" > \"$1\" && chmod 755 \"$1\"", "sh"])
+                .arg(&path)
+                .arg(body)
+                .status()
+                .expect("run sh to write mock script");
+            assert!(status.success(), "write mock script");
             path
         }
     }
@@ -1467,10 +1472,12 @@ mod tests {
         let dir = TestTempDir::new("stream");
         let pid_log = dir.0.join("pids.log");
         let data_log = dir.0.join("frames.bin");
+        // `dd` writes every read straight away. Some `cat` implementations (uutils) hold data back
+        // until EOF, so the kill below would lose a frame the pool did deliver.
         let script = dir.write_executable(
             "mock-romon-tx.sh",
             &format!(
-                "#!/bin/sh\nif [ \"$1\" != \"--stream\" ] || [ -z \"$2\" ]; then\n  exit 2\nfi\nprintf '%s:%s\\n' \"$$\" \"$2\" >> '{}'\nexec cat >> '{}'\n",
+                "#!/bin/sh\nif [ \"$1\" != \"--stream\" ] || [ -z \"$2\" ]; then\n  exit 2\nfi\nprintf '%s:%s\\n' \"$$\" \"$2\" >> '{}'\nexec dd bs=4096 status=none >> '{}'\n",
                 pid_log.display(),
                 data_log.display(),
             ),
@@ -1495,8 +1502,15 @@ mod tests {
             .expect("persistent stream still active after frame 2");
         assert_eq!(pid1, pid2);
 
-        // Give `cat` a brief moment to flush f1+f2 before simulating a sudden crash.
-        std::thread::sleep(Duration::from_millis(25));
+        // Wait until the helper has stored f1+f2 before simulating a sudden crash.
+        let stored = [&f1, &f2].map(|f| encode_stream_record(f).unwrap().len());
+        let stored = stored.iter().sum::<usize>() as u64;
+        for _ in 0..400 {
+            if std::fs::metadata(&data_log).is_ok_and(|m| m.len() >= stored) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
 
         // Kill the active helper process to simulate a crash / broken pipe.
         let _ = Command::new("kill")
@@ -1511,7 +1525,7 @@ mod tests {
             .expect("persistent stream respawned after crash");
         assert_ne!(pid3, pid1);
 
-        // Closing the pool sends EOF so `cat` flushes and exits cleanly.
+        // Closing the pool sends EOF so the helper exits cleanly.
         pool.close_all();
 
         let pids_txt = std::fs::read_to_string(&pid_log).expect("read pid log");

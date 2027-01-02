@@ -589,6 +589,26 @@ Thank you to our sponsors for supporting the development of **OpenROS-Rust**:
       <a href="https://kilat.net.id">kilat.net.id</a>
     </td>
   </tr>
+  <tr>
+    <td align="center" width="25%">
+      <a href="https://fisnet.id" target="_blank">
+        <img src="sponsor/fisnet.png" alt="Fisnet" height="60" />
+      </a>
+      <br />
+      <strong>Fisnet</strong><br />
+      <a href="https://fisnet.id">fisnet.id</a>
+    </td>
+    <td align="center" width="25%">
+      <a href="https://kerjainaja.id" target="_blank">
+        <img src="sponsor/kerjainaja.png" alt="Kerjainaja — PT. Anagata Cipta Teknologi" height="60" />
+      </a>
+      <br />
+      <strong>Kerjainaja</strong><br />
+      <a href="https://kerjainaja.id">kerjainaja.id</a>
+    </td>
+    <td align="center" width="25%"></td>
+    <td align="center" width="25%"></td>
+  </tr>
 </table>
 
 ## Contributors

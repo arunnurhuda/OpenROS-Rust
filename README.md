@@ -580,7 +580,14 @@ Thank you to our sponsors for supporting the development of **OpenROS-Rust**:
       <strong>VTNet Access</strong><br />
       <a href="https://vtnet.id">vtnet.id</a>
     </td>
-    <td align="center" width="25%"></td>
+    <td align="center" width="25%">
+      <a href="https://kilat.net.id" target="_blank">
+        <img src="sponsor/kilat.png" alt="Kilat Net" height="60" />
+      </a>
+      <br />
+      <strong>Kilat Net</strong><br />
+      <a href="https://kilat.net.id">kilat.net.id</a>
+    </td>
   </tr>
 </table>
 

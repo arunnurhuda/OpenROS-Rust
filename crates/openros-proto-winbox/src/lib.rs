@@ -444,7 +444,9 @@ pub(crate) struct SessionState {
     next_terminal: u32,
     /// Active table subscriptions: `(table_path, client_target) -> { obj_id -> encoded_hash }`.
     #[allow(clippy::type_complexity)]
-    subscriptions: BTreeMap<(Vec<u32>, Vec<u32>), BTreeMap<u32, Vec<u8>>>,
+    subscriptions: BTreeMap<(Vec<u32>, Vec<u32>), BTreeMap<u32, u64>>,
+    /// Large subscribed tables that must not be read again before this moment.
+    table_poll_after: BTreeMap<Vec<u32>, Instant>,
     /// Cached log fingerprint for `[3, 4]` so 1s subscription ticks skip work when no logs changed.
     last_log_fingerprint: Option<(u32, usize, u64, u64)>,
     /// Previous interface counter sample + cached steady rate for live Tx/Rx bps & pps.
@@ -482,6 +484,7 @@ impl SessionState {
             terminals: BTreeMap::new(),
             next_terminal: 1,
             subscriptions: BTreeMap::new(),
+            table_poll_after: BTreeMap::new(),
             last_log_fingerprint: None,
             iface_prev_stats: BTreeMap::new(),
             iface_counter_offsets: BTreeMap::new(),
@@ -742,6 +745,8 @@ async fn handle_client<B: SystemBackend + 'static>(
                     || (to == [76] && cmd == MEPTY_DATA)
                     || (to == [17] && (0x80001..=0x80005).contains(&cmd));
                 if is_mutation {
+                    // The edited table is read at once, whatever its size.
+                    session.table_poll_after.remove(&to);
                     replies.extend(collect_subscription_events(&mut session, &engine));
                     last_sub_poll = Instant::now();
                 }
@@ -1310,15 +1315,26 @@ fn handle_capabilities(msg: &M2Message, to: &[u32]) -> M2Message {
     rep
 }
 
-fn snapshot_objects(objs: &[M2Message]) -> BTreeMap<u32, Vec<u8>> {
-    let mut map = BTreeMap::new();
-    for o in objs {
-        if let Some(id) = o.get_u32(STD_ID) {
-            let h = Sha256::digest(o.encode()).to_vec();
-            map.insert(id, h);
-        }
-    }
-    map
+/// How long to leave a subscribed table alone after reading it took `cost`.
+///
+/// Small tables are read on every poll. Reading a large one (a full BGP table takes seconds)
+/// holds the engine lock, so it is limited to about 5% of the time, and at most 30 s apart.
+fn table_poll_pause(cost: Duration) -> Option<Duration> {
+    (cost >= Duration::from_millis(50)).then(|| (cost * 20).min(Duration::from_secs(30)))
+}
+
+/// Change-detection hash of an encoded object (only compared within this process).
+fn object_hash(encoded: &[u8]) -> u64 {
+    use std::hash::{DefaultHasher, Hasher};
+    let mut h = DefaultHasher::new();
+    h.write(encoded);
+    h.finish()
+}
+
+fn snapshot_objects(objs: &[M2Message]) -> BTreeMap<u32, u64> {
+    objs.iter()
+        .filter_map(|o| Some((o.get_u32(STD_ID)?, object_hash(&o.encode()))))
+        .collect()
 }
 
 fn build_item_event_for_path<B: SystemBackend>(
@@ -1344,10 +1360,10 @@ fn build_item_event_for_path<B: SystemBackend>(
 fn item_snapshot_for_path<B: SystemBackend>(
     path: &[u32],
     engine: &Arc<Mutex<Engine<B>>>,
-) -> Option<BTreeMap<u32, Vec<u8>>> {
+) -> Option<BTreeMap<u32, u64>> {
     let ev = build_item_event_for_path(path, &[0, 0], engine)?;
     let mut m = BTreeMap::new();
-    m.insert(0, ev.encode());
+    m.insert(0, object_hash(&ev.encode()));
     Some(m)
 }
 
@@ -1416,6 +1432,13 @@ fn subscription_events<B: SystemBackend + 'static>(
     let mut path_data: BTreeMap<Vec<u32>, Vec<M2Message>> = BTreeMap::new();
     let mut item_paths: std::collections::BTreeSet<Vec<u32>> = std::collections::BTreeSet::new();
     for path in unique_paths {
+        if session
+            .table_poll_after
+            .get(&path)
+            .is_some_and(|t| Instant::now() < *t)
+        {
+            continue;
+        }
         if path == [3, 4] {
             let fp = engine
                 .lock()
@@ -1428,8 +1451,18 @@ fn subscription_events<B: SystemBackend + 'static>(
         }
         if item_snapshot_for_path(&path, engine).is_some() {
             item_paths.insert(path);
-        } else if let Some(objs) = list_objects_for_path(session, &path, engine) {
-            path_data.insert(path, objs);
+        } else {
+            let started = Instant::now();
+            let objs = list_objects_for_path(session, &path, engine);
+            match table_poll_pause(started.elapsed()) {
+                Some(pause) => session
+                    .table_poll_after
+                    .insert(path.clone(), Instant::now() + pause),
+                None => session.table_poll_after.remove(&path),
+            };
+            if let Some(objs) = objs {
+                path_data.insert(path, objs);
+            }
         }
     }
 
@@ -6292,6 +6325,41 @@ mod tests {
         let mut one = M2Message::new();
         one.add_u32(0x05, 80);
         assert_eq!(terminal_size_from_msg(&one), None);
+    }
+
+    #[test]
+    fn large_tables_are_polled_less_often_but_edits_show_at_once() {
+        assert_eq!(table_poll_pause(Duration::from_millis(5)), None);
+        assert_eq!(
+            table_poll_pause(Duration::from_millis(400)),
+            Some(Duration::from_secs(8))
+        );
+        assert_eq!(
+            table_poll_pause(Duration::from_secs(9)),
+            Some(Duration::from_secs(30))
+        );
+
+        let engine = Arc::new(Mutex::new(Engine::new(openros_sys::MockBackend::new())));
+        let mut session = SessionState::new("admin".into());
+        let path = vec![44, 21];
+        session
+            .subscriptions
+            .insert((path.clone(), vec![0, 72]), BTreeMap::new());
+        session
+            .table_poll_after
+            .insert(path.clone(), Instant::now() + Duration::from_secs(30));
+        engine
+            .lock()
+            .unwrap()
+            .execute(
+                "/ip route add dst-address=203.0.113.0/24 gateway=198.51.100.1",
+                "admin",
+            )
+            .unwrap();
+        assert!(collect_subscription_events(&mut session, &engine).is_empty());
+        session.table_poll_after.remove(&path);
+        assert_eq!(collect_subscription_events(&mut session, &engine).len(), 1);
+        assert!(collect_subscription_events(&mut session, &engine).is_empty());
     }
 
     #[test]

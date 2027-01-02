@@ -922,7 +922,9 @@ fn authorize_rest_request<B: SystemBackend>(
         guard.lookup_credentials(&user, &pass, Policy::RestApi)
     };
     let verified_actor = match cred_lookup {
-        Ok((canonical, stored_hash)) if openros_auth::verify_password(&pass, &stored_hash) => {
+        Ok((canonical, stored_hash))
+            if openros_auth::verify_password_repeated(&pass, &stored_hash) =>
+        {
             Ok(canonical)
         }
         Ok(_) => Err(()),
@@ -4197,7 +4199,7 @@ where
                                 return false;
                             }
                             let ok = match lookup {
-                                Ok((_, hash)) => openros_auth::verify_password(&p, &hash),
+                                Ok((_, hash)) => openros_auth::verify_password_repeated(&p, &hash),
                                 Err(_) => {
                                     if !p.is_empty() {
                                         openros_auth::dummy_verify_password(&p);

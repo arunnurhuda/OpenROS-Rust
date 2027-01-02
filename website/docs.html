@@ -338,6 +338,125 @@
       gap: 12px;
     }
 
+    /* Interactive WebFig CGNAT Mockup */
+    .wf-mock {
+      margin: 22px 0 26px;
+      border: 1px solid rgba(242, 122, 53, 0.32);
+      border-radius: 14px;
+      background: #141110;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+      overflow: hidden;
+    }
+    .wf-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      padding: 12px 16px;
+      background: #1e1916;
+      border-bottom: 1px solid rgba(246, 237, 230, 0.09);
+    }
+    .wf-title {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 0.94rem;
+      color: #f6ede6;
+    }
+    .wf-dots { display: inline-flex; gap: 6px; }
+    .wf-dots span { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+    .wf-actions { display: flex; flex-wrap: wrap; gap: 7px; }
+    .wf-btn {
+      border: 1px solid rgba(246, 237, 230, 0.16);
+      background: #27201c;
+      color: #f6ede6;
+      border-radius: 7px;
+      padding: 5px 11px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .wf-btn.primary { background: #f27a35; border-color: #f27a35; color: #15100e; }
+    .wf-btn:hover { filter: brightness(1.08); }
+    .wf-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      padding: 10px 16px 0;
+      background: #191412;
+      border-bottom: 1px solid rgba(246, 237, 230, 0.08);
+    }
+    .wf-tab {
+      border: 1px solid transparent;
+      border-bottom: none;
+      background: transparent;
+      color: #b6aaa1;
+      padding: 8px 14px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      border-radius: 8px 8px 0 0;
+      cursor: pointer;
+    }
+    .wf-tab.active {
+      background: #141110;
+      color: #f27a35;
+      border-color: rgba(246, 237, 230, 0.12);
+    }
+    .wf-pane { display: none; padding: 16px; }
+    .wf-pane.active { display: block; }
+    .wf-kpi-row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .wf-kpi {
+      background: #1d1714;
+      border: 1px solid rgba(246, 237, 230, 0.09);
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
+    .wf-kpi small { display: block; color: #9c8f86; font-size: 0.74rem; }
+    .wf-kpi strong { display: block; color: #f27a35; font-size: 1.15rem; margin-top: 2px; font-family: var(--mono); }
+    .wf-form-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 10px;
+      margin-top: 12px;
+      padding: 12px;
+      border-radius: 10px;
+      background: #1b1613;
+      border: 1px solid rgba(246, 237, 230, 0.08);
+    }
+    .wf-field label { display: block; font-size: 0.72rem; color: #b6aaa1; margin-bottom: 4px; }
+    .wf-field input, .wf-field select {
+      width: 100%;
+      background: #120e0d;
+      border: 1px solid rgba(246, 237, 230, 0.16);
+      color: #f6ede6;
+      border-radius: 6px;
+      padding: 6px 8px;
+      font-size: 0.82rem;
+      font-family: var(--mono);
+    }
+    .wf-lookup-res {
+      margin-top: 12px;
+      padding: 11px 14px;
+      border-radius: 9px;
+      background: rgba(52, 211, 153, 0.1);
+      border: 1px solid rgba(52, 211, 153, 0.35);
+      color: #d1fae5;
+      font-size: 0.86rem;
+      font-family: var(--mono);
+    }
+    .wf-lookup-res.err {
+      background: rgba(239, 68, 68, 0.12);
+      border-color: rgba(239, 68, 68, 0.35);
+      color: #fecaca;
+    }
+
     @media (max-width: 920px) {
       .menu-toggle { display: inline-flex; }
       .docs-shell { grid-template-columns: 1fr; }
@@ -400,7 +519,8 @@
         <a class="sb-link" href="#jaringan-dasar">Interface, SFP NIC, Bridge &amp; VLAN</a>
         <a class="sb-link" href="#dhcp-dns">DHCP Server, Relay &amp; DNS</a>
         <a class="sb-link" href="#hotspot">Hotspot (Captive Portal)</a>
-        <a class="sb-link" href="#firewall-qos">Firewall, CGNAT, Conntrack &amp; Queues</a>
+        <a class="sb-link" href="#firewall-qos">Firewall, Conntrack &amp; Queues</a>
+        <a class="sb-link" href="#cgnat-pba">CGNAT — Deterministic PBA (WebFig)</a>
         <a class="sb-link" href="#routing">Routing Hybrid (BIRD 3 &amp; FRR)</a>
         <a class="sb-link" href="#vpn-cert">Accel-PPP BRAS, VPN &amp; Certificates</a>
         <a class="sb-link" href="#capsman">CAPsMAN Wireless Controller</a>
@@ -723,6 +843,197 @@
 /queue type add name=cake-wan kind=cake
 /queue tree add name=wan-down parent=global packet-mark=down-pkt queue=default-small max-limit=100M</code></pre>
         </div>
+      </section>
+
+      <!-- 6b. CGNAT Deterministic PBA -->
+      <section id="cgnat-pba">
+        <h2>CGNAT — Deterministic Port Block Allocation (PBA)</h2>
+        <p>
+          OpenROS-Rust menyediakan modul <strong>Carrier-Grade NAT (CGNAT) Deterministic PBA</strong> (mengacu pada
+          <strong>RFC 6431 / RFC 7422</strong>) yang berjalan langsung di Linux <code>nftables</code>
+          (<code>table ip openros_cgnat_pba</code>) dengan <em>hierarchical jump chain</em> (64 pelanggan per sub-chain, lookup <code>O(log N)</code>).
+        </p>
+
+        <div class="callout">
+          <strong>Mengapa pembagian IP publiknya bersifat statis / deterministik?</strong><br />
+          Perilaku ini memang <em>by design</em>. Pada Deterministic PBA, setiap IP private pelanggan dipetakan tetap ke satu pasangan
+          <strong>(IP Publik + Blok Port)</strong> tertentu (mis. <code>100.64.0.1 &rarr; 203.0.113.1:1024-2031</code>). Keuntungannya bagi ISP:
+          <ul style="margin:6px 0 0 18px">
+            <li><strong>Zero-Logging &amp; Compliance Instan (<code>O(1)</code> Reverse Lookup):</strong> Saat ada laporan abuse/hukum (IP Publik + Port), ISP tidak perlu menyimpan syslog jutaan sesi NAT — cukup pakai <strong>Reverse Lookup</strong> atau ekspor CSV.</li>
+            <li><strong>Performa Wire-Speed:</strong> Tidak membebani tabel firewall utama maupun storage log.</li>
+            <li><strong>Stabil bagi Pelanggan:</strong> IP publik tidak loncat-loncat di tengah sesi (ramah untuk mobile banking, game online, VPN, dan VoIP).</li>
+          </ul>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Mode NAT</th><th>Cara Pembagian IP Publik</th><th>Kapan Dipakai?</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>CGNAT Deterministic PBA</strong><br />(<code>IP &rarr; CGNAT (PBA)</code>)</td>
+                <td>Statis &amp; deterministik per pelanggan (<code>IP Private &rarr; IP Publik : Blok Port</code>)</td>
+                <td>ISP / RTRW Net yang butuh <strong>zero-log abuse lookup</strong>, isolasi port per pelanggan, dan stabilitas sesi.</td>
+              </tr>
+              <tr>
+                <td><strong>Dynamic NAT Biasa</strong><br />(<code>/ip firewall nat</code>: <code>src-nat</code>, <code>same</code>, <code>netmap</code>)</td>
+                <td>Dinamis / pool bersama tanpa blok port deterministik</td>
+                <td>Jaringan kecil/lab yang hanya butuh NAT pool biasa tanpa kewajiban reverse lookup tanpa log.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Simulasi Tampilan WebFig: <code>IP &rarr; CGNAT (PBA)</code></h3>
+        <p>
+          Klik keempat tab di bawah ini untuk melihat persis tampilan dan alur kerja menu <strong>IP &rarr; CGNAT (PBA)</strong> di WebFig OpenROS-Rust
+          (termasuk <strong>simulator Reverse Lookup interaktif</strong> pada tab <em>Capacity &amp; Reverse Lookup</em>):
+        </p>
+
+        <div class="wf-mock" id="wf-cgnat-demo">
+          <div class="wf-bar">
+            <div class="wf-title">
+              <span class="wf-dots">
+                <span style="background:#ef4444"></span>
+                <span style="background:#f59e0b"></span>
+                <span style="background:#22c55e"></span>
+              </span>
+              <span>WebFig &middot; IP &rarr; CGNAT — Deterministic PBA (IP Pool)</span>
+            </div>
+            <div class="wf-actions">
+              <button type="button" class="wf-btn primary" onclick="wfCgnatTab('nft')">Apply PBA to nftables</button>
+              <button type="button" class="wf-btn" onclick="wfCgnatTab('allocs')">Export PBA CSV</button>
+              <button type="button" class="wf-btn" onclick="wfCgnatTab('capacity')">Reverse Lookup</button>
+            </div>
+          </div>
+
+          <div class="wf-tabs">
+            <button type="button" class="wf-tab active" data-wf="profiles" onclick="wfCgnatTab('profiles')">PBA Profiles</button>
+            <button type="button" class="wf-tab" data-wf="capacity" onclick="wfCgnatTab('capacity')">Capacity &amp; Reverse Lookup</button>
+            <button type="button" class="wf-tab" data-wf="allocs" onclick="wfCgnatTab('allocs')">Allocation Table</button>
+            <button type="button" class="wf-tab" data-wf="nft" onclick="wfCgnatTab('nft')">Generated nftables</button>
+          </div>
+
+          <!-- Tab 1: PBA Profiles -->
+          <div class="wf-pane active" id="wf-pane-profiles">
+            <div class="table-wrap" style="margin:0">
+              <table>
+                <thead>
+                  <tr><th>Name</th><th>Private Pool / CIDR</th><th>Public IP Pool</th><th>Out Interface</th><th>Port Range</th><th>Block Size</th><th>Disabled</th></tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>cgnat-isp1</strong></td>
+                    <td><code>100.64.0.0/24</code></td>
+                    <td><code>203.0.113.1-203.0.113.4</code></td>
+                    <td><code>ether1</code></td>
+                    <td><code>1024-65535</code></td>
+                    <td><code>auto</code> (1008)</td>
+                    <td>no</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="wf-form-grid">
+              <div class="wf-field"><label>Profile Name</label><input value="cgnat-isp1" readonly /></div>
+              <div class="wf-field"><label>Private Pool / CIDR (atau nama /ip pool)</label><input value="100.64.0.0/24" readonly /></div>
+              <div class="wf-field"><label>Public IP Pool / CIDR (atau nama /ip pool)</label><input value="203.0.113.1-203.0.113.4" readonly /></div>
+              <div class="wf-field"><label>Out Interface (WAN)</label><input value="ether1" readonly /></div>
+              <div class="wf-field"><label>Port Start &ndash; Port End</label><input value="1024 - 65535" readonly /></div>
+              <div class="wf-field"><label>Ports / User (Block Size)</label><input value="auto (512 / 1024 / 2048 / 4096)" readonly /></div>
+            </div>
+          </div>
+
+          <!-- Tab 2: Capacity & Reverse Lookup (Interactive) -->
+          <div class="wf-pane" id="wf-pane-capacity">
+            <div class="wf-kpi-row">
+              <div class="wf-kpi"><small>Total Private IPs</small><strong>254</strong></div>
+              <div class="wf-kpi"><small>Total Public IPs</small><strong>4</strong></div>
+              <div class="wf-kpi"><small>Blocks / Public IP</small><strong>64</strong></div>
+              <div class="wf-kpi"><small>Effective Ports / User</small><strong>1,008</strong></div>
+            </div>
+            <div class="wf-form-grid" style="align-items:end">
+              <div class="wf-field">
+                <label>Public IP (contoh: 203.0.113.1 s/d .4)</label>
+                <input id="doc-cgnat-ip" value="203.0.113.1" />
+              </div>
+              <div class="wf-field">
+                <label>Port Publik (1024 &ndash; 65535)</label>
+                <input id="doc-cgnat-port" type="number" min="1024" max="65535" value="2500" />
+              </div>
+              <div class="wf-field">
+                <button type="button" class="wf-btn primary" style="width:100%;padding:8px" onclick="runDocCgnatLookup()">Cari Pelanggan (O(1) Lookup)</button>
+              </div>
+            </div>
+            <div id="doc-cgnat-out" class="wf-lookup-res">
+              Match ditemukan &rarr; Profile: <strong>cgnat-isp1</strong> | Private IP: <strong>100.64.0.2</strong> | Public: <strong>203.0.113.1:2032-3039</strong> (Block #1)
+            </div>
+          </div>
+
+          <!-- Tab 3: Allocation Table -->
+          <div class="wf-pane" id="wf-pane-allocs">
+            <div class="table-wrap" style="margin:0">
+              <table>
+                <thead>
+                  <tr><th>Profile</th><th>Private Subscriber IP</th><th>Mapped Public IP</th><th>Port Block (TCP/UDP)</th><th>Ports</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td>cgnat-isp1</td><td><code>100.64.0.1</code></td><td><code>203.0.113.1</code></td><td><code>1024 &ndash; 2031</code></td><td>1,008</td></tr>
+                  <tr><td>cgnat-isp1</td><td><code>100.64.0.2</code></td><td><code>203.0.113.1</code></td><td><code>2032 &ndash; 3039</code></td><td>1,008</td></tr>
+                  <tr><td>cgnat-isp1</td><td><code>100.64.0.3</code></td><td><code>203.0.113.1</code></td><td><code>3040 &ndash; 4047</code></td><td>1,008</td></tr>
+                  <tr><td colspan="5" style="text-align:center;color:#9c8f86">&hellip; (64 subscriber pertama memakai <code>203.0.113.1</code>, subscriber ke-65 otomatis pindah ke <code>203.0.113.2</code>) &hellip;</td></tr>
+                  <tr><td>cgnat-isp1</td><td><code>100.64.0.65</code></td><td><code>203.0.113.2</code></td><td><code>1024 &ndash; 2031</code></td><td>1,008</td></tr>
+                  <tr><td>cgnat-isp1</td><td><code>100.64.0.254</code></td><td><code>203.0.113.4</code></td><td><code>62496 &ndash; 63503</code></td><td>1,008</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Tab 4: Generated nftables -->
+          <div class="wf-pane" id="wf-pane-nft">
+            <div class="code-wrap" style="margin:0">
+              <div class="code-hdr"><span>nftables (table ip openros_cgnat_pba)</span><button class="copy-btn" onclick="copyBlock(this)">Salin</button></div>
+              <pre><code>table ip openros_cgnat_pba {
+  chain postrouting {
+    type nat hook postrouting priority srcnat - 5; policy accept;
+    oifname "ether1" ip saddr 100.64.0.1-100.64.0.64 jump pba_cgnat_isp1_g0
+    oifname "ether1" ip saddr 100.64.0.65-100.64.0.128 jump pba_cgnat_isp1_g1
+  }
+  chain pba_cgnat_isp1_g0 {
+    ip saddr 100.64.0.1 ip protocol { tcp, udp } snat to 203.0.113.1:1024-2031 persistent
+    ip saddr 100.64.0.1 snat to 203.0.113.1
+    ip saddr 100.64.0.2 ip protocol { tcp, udp } snat to 203.0.113.1:2032-3039 persistent
+    ip saddr 100.64.0.2 snat to 203.0.113.1
+  }
+}</code></pre>
+            </div>
+          </div>
+        </div>
+
+        <h3>Panduan Konfigurasi CGNAT PBA (CLI &amp; REST API)</h3>
+        <div class="code-wrap">
+          <div class="code-hdr"><span>CLI &amp; REST API</span><button class="copy-btn" onclick="copyBlock(this)">Salin</button></div>
+          <pre><code># 1. (Opsional) Buat /ip pool terlebih dahulu, atau langsung isi CIDR/range di profil CGNAT
+/ip pool add name=cgnat-priv ranges=100.64.0.1-100.64.0.254
+/ip pool add name=cgnat-pub ranges=203.0.113.1-203.0.113.4
+
+# 2. Tambah profil Deterministic CGNAT PBA (atau lewat WebFig: IP -> CGNAT (PBA) -> Add New)
+/ip firewall cgnat-pba add name=cgnat-isp1 private-pool=cgnat-priv public-pool=cgnat-pub out-interface=ether1 port-start=1024 port-end=65535 block-size=auto
+
+# 3. Terapkan ke nftables & cek Reverse Lookup via REST API (atau tombol di WebFig)
+curl -k -u admin:PASS -H "X-OpenROS-Request: 1" -X POST https://&lt;IP-ROUTER&gt;/rest/ip/cgnat/apply
+curl -k -u admin:PASS -H "X-OpenROS-Request: 1" -X POST https://&lt;IP-ROUTER&gt;/rest/ip/cgnat/lookup \
+  -d '{"public_ip":"203.0.113.1","port":2500}'</code></pre>
+        </div>
+
+        <h3>Rumus Kapasitas &amp; Tips Memilih <code>block-size</code></h3>
+        <ul>
+          <li><strong>Rumus:</strong> <code>Max Subscribers = Jumlah IP Publik &times; floor((port_end - port_start + 1) / block_size)</code>.</li>
+          <li><strong><code>block-size=auto</code> (Disarankan):</strong> Otomatis membagi rata port yang tersedia ke seluruh pelanggan per IP publik (misal 254 pelanggan / 4 IP publik = 64 pelanggan/IP &rarr; <strong>1.008 port/pelanggan</strong>).</li>
+          <li><strong><code>block-size=512</code> / <code>1024</code> / <code>2048</code> / <code>4096</code>:</strong> Gunakan nilai tetap jika ingin alokasi port identik untuk kapasitas pelanggan yang tumbuh bertahap (rekomendasi umum ISP rumahan: <strong>1.024–2.048 port/pelanggan</strong>).</li>
+          <li>Jika jumlah IP private melebihi kapasitas maksimum (<code>overflow_count &gt; 0</code>), tambahkan IP publik di <code>public-pool</code> atau perkecil <code>block-size</code>.</li>
+        </ul>
       </section>
 
       <!-- 7. Routing Dinamis (Hybrid BIRD 3 + FRR) -->
@@ -1253,6 +1564,46 @@ sudo bash image/build-all-extra-pkgs.sh</code></pre>
         });
         grp.style.display = visible ? "block" : "none";
       });
+    }
+
+    function wfCgnatTab(name) {
+      document.querySelectorAll("#wf-cgnat-demo .wf-tab").forEach((b) => {
+        b.classList.toggle("active", b.dataset.wf === name);
+      });
+      document.querySelectorAll("#wf-cgnat-demo .wf-pane").forEach((p) => {
+        p.classList.toggle("active", p.id === "wf-pane-" + name);
+      });
+    }
+
+    function runDocCgnatLookup() {
+      const ip = (document.getElementById("doc-cgnat-ip").value || "").trim();
+      const port = parseInt(document.getElementById("doc-cgnat-port").value || "0", 10);
+      const out = document.getElementById("doc-cgnat-out");
+      const pubMap = { "203.0.113.1": 0, "203.0.113.2": 1, "203.0.113.3": 2, "203.0.113.4": 3 };
+      if (!(ip in pubMap)) {
+        out.className = "wf-lookup-res err";
+        out.textContent = "IP Publik tidak ditemukan pada contoh pool (gunakan 203.0.113.1 s/d 203.0.113.4).";
+        return;
+      }
+      if (isNaN(port) || port < 1024 || port > 65535) {
+        out.className = "wf-lookup-res err";
+        out.textContent = "Port harus berada di rentang 1024–65535.";
+        return;
+      }
+      const blockSize = 1008;
+      const blocksPerIp = 64;
+      const blk = Math.floor((port - 1024) / blockSize);
+      const subIdx = pubMap[ip] * blocksPerIp + blk;
+      if (blk >= blocksPerIp || subIdx >= 254) {
+        out.className = "wf-lookup-res err";
+        out.textContent = `Port ${port} di ${ip} berada di luar blok pelanggan teralokasi (maks 254 subscriber).`;
+        return;
+      }
+      const pStart = 1024 + blk * blockSize;
+      const pEnd = pStart + blockSize - 1;
+      const privIp = `100.64.0.${subIdx + 1}`;
+      out.className = "wf-lookup-res";
+      out.innerHTML = `Match ditemukan &rarr; Profile: <strong>cgnat-isp1</strong> | Private IP: <strong>${privIp}</strong> | Public: <strong>${ip}:${pStart}-${pEnd}</strong> (Block #${blk})`;
     }
 
     // Highlight active section on scroll + close mobile drawer on click

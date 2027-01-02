@@ -146,6 +146,32 @@ Kelola protokol penemuan perangkat tetangga lewat **WinBox 4 → IP → Neighbor
   /ip firewall layer7-protocol print
   ```
 
+### 5.1 CGNAT — Deterministic Port Block Allocation (PBA, RFC 6431)
+
+OpenROS-Rust menyediakan **CGNAT Deterministic PBA** di menu WebFig **IP → CGNAT (PBA)** (serta CLI `/ip firewall cgnat-pba` dan REST `/rest/ip/cgnat/*`), yang dikompilasi ke tabel `nftables` terpisah (`table ip openros_cgnat_pba`) dengan *hierarchical jump chain* (64 subscriber per sub-chain).
+
+- **Mengapa pembagian IP publiknya bersifat statis/deterministik?**
+  Memang *by design*: setiap IP private pelanggan dipetakan tetap ke satu pasangan `(IP Publik + rentang port)`, misalnya `100.64.0.1 → 203.0.113.1:1024-2031`, `100.64.0.2 → 203.0.113.1:2032-3039`, dst. Keuntungannya:
+  1. **Zero-Logging & Compliance (`O(1)` Reverse Lookup):** Tidak perlu menyimpan log NAT jutaan sesi per detik; cukup cari `Public IP + Port` di tab **Capacity & Reverse Lookup** (atau ekspor **CSV**) untuk mengetahui IP private pelanggan.
+  2. **Wire-Speed:** Lookup `O(log N)` di `nftables` tanpa mengganggu tabel firewall utama.
+  3. **Stabil untuk Aplikasi:** IP publik pelanggan tidak berubah-ubah saat sesi aktif (ramah mobile banking, game online, VPN, VoIP).
+  *(Bila butuh NAT dinamis/pool biasa tanpa deterministic PBA, gunakan `/ip firewall nat` standar dengan `src-nat`/`same`/`netmap`.)*
+
+- **4 Tab di WebFig (`IP → CGNAT (PBA)`):**
+  1. **PBA Profiles**: Tambah/edit profil (`name`, `private-pool`, `public-pool`, `out-interface`, `port-start`, `port-end`, `block-size` = `auto`/`512`/`1024`/`2048`/`4096`).
+  2. **Capacity & Reverse Lookup**: Ringkasan kapasitas (total IP private/publik, blok per IP, port/pelanggan, overflow) serta form **Reverse Lookup** instan (`Public IP + Port → Private IP`).
+  3. **Allocation Table**: Daftar pemetaan `Private IP → Public IP : Port Range` beserta filter & ekspor CSV (`/rest/ip/cgnat/export.csv`).
+  4. **Generated nftables**: Pratinjau ruleset `table ip openros_cgnat_pba` yang diterapkan saat klik **Apply PBA to nftables** (`POST /rest/ip/cgnat/apply`).
+
+- **Contoh CLI & Rumus Kapasitas:**
+  ```text
+  /ip pool add name=cgnat-priv ranges=100.64.0.1-100.64.0.254
+  /ip pool add name=cgnat-pub ranges=203.0.113.1-203.0.113.4
+  /ip firewall cgnat-pba add name=cgnat-isp1 private-pool=cgnat-priv public-pool=cgnat-pub out-interface=ether1 port-start=1024 port-end=65535 block-size=auto
+  ```
+  - **Rumus:** `Max Subscribers = Jumlah IP Publik × floor((port_end - port_start + 1) / block_size)`.
+  - Rekomendasi umum ISP rumahan: `block-size=auto` atau `1024`–`2048` port/pelanggan.
+
 ---
 
 ## 6. Routing Hybrid (BIRD 3 untuk BGP & FRR untuk MPLS/OSPF)

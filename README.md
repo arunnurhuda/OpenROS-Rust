@@ -551,6 +551,19 @@ Thank you to our sponsors for supporting the development of **OpenROS-Rust**:
       <a href="https://paymenku.com">paymenku.com</a>
     </td>
   </tr>
+  <tr>
+    <td align="center" width="25%">
+      <a href="https://ljn.net.id" target="_blank">
+        <img src="sponsor/ljn.png" alt="PT. Lintas Jaringan Nusantara (LJN)" height="60" />
+      </a>
+      <br />
+      <strong>Lintas Jaringan Nusantara</strong><br />
+      <a href="https://ljn.net.id">ljn.net.id</a>
+    </td>
+    <td align="center" width="25%"></td>
+    <td align="center" width="25%"></td>
+    <td align="center" width="25%"></td>
+  </tr>
 </table>
 
 ## Contributors

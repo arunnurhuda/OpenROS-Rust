@@ -560,7 +560,14 @@ Thank you to our sponsors for supporting the development of **OpenROS-Rust**:
       <strong>Lintas Jaringan Nusantara</strong><br />
       <a href="https://ljn.net.id">ljn.net.id</a>
     </td>
-    <td align="center" width="25%"></td>
+    <td align="center" width="25%">
+      <a href="https://www.arvocloud.net" target="_blank">
+        <img src="sponsor/arvocloud.png" alt="ArvoCloud" height="60" />
+      </a>
+      <br />
+      <strong>ArvoCloud</strong><br />
+      <a href="https://www.arvocloud.net">arvocloud.net</a>
+    </td>
     <td align="center" width="25%"></td>
     <td align="center" width="25%"></td>
   </tr>

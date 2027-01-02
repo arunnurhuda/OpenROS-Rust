@@ -1668,6 +1668,10 @@ pub fn run_unified_daemon(
         openros_engine::apply_ip_and_ipv6_settings_from_snapshot(&boot_snap);
         // [D-06] Re-apply Simple Queue / Queue Tree via unified QoS compiler at boot
         let _ = openros_engine::apply_qos_from_snapshot(&boot_snap);
+        for problem in openros_engine::vpn_render_problems(&boot_snap) {
+            eprintln!("warning: {problem}");
+            engine.record_log("ppp,warning", problem);
+        }
         let _ = openros_engine::apply_vpn_and_ppp_from_snapshot(&boot_snap);
         // [F-03] Apply IPsec swanctl.conf on boot (retry briefly if charon VICI socket is still coming up)
         if boot_snap

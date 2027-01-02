@@ -604,10 +604,15 @@ OpenROS-Rust is distributed under the **MIT License** — see [LICENSE](LICENSE)
 
 Portions of this repository (including `tools/create-data-disk.sh` and the compacted schema files in `crates/openros-model/src/data/`) are adapted from [PawanOsman/OpenROS](https://github.com/PawanOsman/OpenROS) (`Copyright (c) 2026 OpenROS contributors`, MIT License), and several Rust modules reference its Python implementations for behavioral and wire-format compatibility. Full copyright notices and third-party attributions are documented in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and bundled inside every release image at `/usr/share/doc/openros/`.
 
+## Roadmap
+
+See **[ROADMAP.md](ROADMAP.md)** for the full development roadmap from `v0.9.x` to **`v1.0.0`**, including the planned **`v1.0.0` root package tree rename (`routeros` → `openros`)** with backward-compatible upgrade aliasing, official `aarch64` appliance images, routing/eBPF maturity, and **OpenROS-Desk** / **OpenROS-NDR** companion ecosystem integration.
+
 ## Documentation & User Guide
 
 - **Website**: https://dionipe.github.io/OpenROS-Rust
 - **Dokumentasi / User Guide (Web)**: https://dionipe.github.io/OpenROS-Rust/docs.html
+- **Roadmap**: [ROADMAP.md](ROADMAP.md) ([Web](https://dionipe.github.io/OpenROS-Rust/docs.html#roadmap))
 - **User Guide (Markdown)**: [docs/USER_GUIDE.md](docs/USER_GUIDE.md)
 - **Development Plan**: [docs/PLAN.md](docs/PLAN.md) (Fase 0 – Fase 6)
 

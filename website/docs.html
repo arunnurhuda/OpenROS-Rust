@@ -421,6 +421,7 @@
         <div class="sb-group-title">Referensi</div>
         <a class="sb-link" href="#rest-api">Referensi REST API</a>
         <a class="sb-link" href="#backup-build">Backup, Safe Mode &amp; Build Source</a>
+        <a class="sb-link" href="#roadmap">Roadmap (v0.9.x &rarr; v1.0.0)</a>
       </div>
     </aside>
 
@@ -1199,6 +1200,27 @@ sudo bash image/build.sh
 # Bangun seluruh 8 paket ekstra modular
 sudo bash image/build-all-extra-pkgs.sh</code></pre>
         </div>
+      </section>
+
+      <!-- Roadmap -->
+      <section id="roadmap">
+        <h2>Roadmap (v0.9.x &rarr; v1.0.0)</h2>
+        <p>
+          Peta jalan pengembangan lengkap tersedia di <a href="https://github.com/dionipe/OpenROS-Rust/blob/main/ROADMAP.md" target="_blank" rel="noopener"><code>ROADMAP.md</code></a>.
+          Ringkasan target menuju rilis produksi <strong>v1.0.0 LTS</strong>:
+        </p>
+        <h3>Seri v0.9.x (Stabilisasi &amp; Security Baseline)</h3>
+        <ul>
+          <li>Upgrade kernel ke <strong>Linux 7.3.11 LTS</strong> dengan verifikasi SHA-256 dan auto-reboot/rollback kernel pasca-upgrade.</li>
+          <li>Dukungan Docker multi-arch (<code>amd64</code>/<code>arm64</code>), paritas DNS/IPv6 mangle/VRF/routing filter, dan penyelesaian antrean PR komunitas.</li>
+        </ul>
+        <h3>Target v1.0.0 (Production LTS)</h3>
+        <ul>
+          <li><strong>Rename Package Tree Sistem (<code>routeros</code> &rarr; <code>openros</code>):</strong> Mengganti nama paket induk di <code>System &rarr; Packages</code> (WinBox 4, WebFig, CLI, REST) dan <code>manifest.env</code> menjadi <code>openros</code> agar tidak beririsan dengan merek MikroTik RouterOS, dengan alias <em>backward-compatible</em> untuk upgrade dari <code>&lt;= v0.9.x</code>.</li>
+          <li><strong>Multi-Arsitektur &amp; Hardware:</strong> Image rilis resmi <code>aarch64</code> berdampingan dengan <code>x86_64</code> serta perluasan validasi NIC 10G/25G dan modem 4G/5G WWAN.</li>
+          <li><strong>Routing, VPN &amp; eBPF/XDP:</strong> Paritas penuh BIRD 3/FRR (MPLS/LDP/VRF), benchmark FastTrack eBPF/XDP di bare-metal, dan konektor VPN modern (termasuk Tailscale).</li>
+          <li><strong>Ekosistem Pendamping:</strong> Integrasi erat dengan <strong>OpenROS-Desk</strong> (klien manajemen desktop Rust) dan rilis publik <strong>OpenROS-NDR</strong> (deteksi ancaman NetFlow/IPFIX, Firewall SOAR &amp; BIRD 3 BGP RTBH).</li>
+        </ul>
 
         <div class="doc-footer">
           <span>OpenROS-Rust adalah proyek independen dan tidak berafiliasi dengan MikroTik. RouterOS dan WinBox adalah merek milik MikroTik.</span>

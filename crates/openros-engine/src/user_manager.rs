@@ -285,6 +285,15 @@ pub fn render_freeradius_users(
             continue;
         }
         let uname = u.get("name").map(String::as_str).unwrap_or("").trim();
+        // Control characters are dropped from the file, so such a password is empty too.
+        let password = u.get("password").map(String::as_str).unwrap_or("");
+        if !uname.is_empty() && password.chars().all(char::is_control) {
+            eprintln!(
+                "warning: user-manager user '{}' not enabled: it has no password",
+                uname.escape_debug()
+            );
+            continue;
+        }
         if uname.is_empty() {
             continue;
         }

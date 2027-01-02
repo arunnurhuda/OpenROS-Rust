@@ -14798,12 +14798,35 @@ fn ppp_number(row: &BTreeMap<String, String>, key: &str, default: u32) -> u32 {
         .unwrap_or(default)
 }
 
+/// Add a login to the OpenVPN user list. An account without a password would accept an
+/// empty one.
+fn push_ovpn_user(out: &mut String, name: &str, password: &str) {
+    match accel_ppp::account_problem(name, password) {
+        None => out.push_str(&format!("{name}:{password}\n")),
+        Some(why) => eprintln!(
+            "warning: PPP account '{}' not enabled: {why}",
+            name.escape_debug()
+        ),
+    }
+}
+
 fn ppp_secret_line(client: &str, server: &str, secret: &str, address: &str) -> String {
     format!(
         "{} {server} {} {address}\n",
         ppp_quote(client),
         ppp_quote(secret)
     )
+}
+
+/// Add an account to `chap-secrets`, unless pppd would not ask for its password.
+fn push_ppp_account(out: &mut String, client: &str, server: &str, secret: &str, address: &str) {
+    match accel_ppp::account_problem(client, secret) {
+        None => out.push_str(&ppp_secret_line(client, server, secret, address)),
+        Some(why) => eprintln!(
+            "warning: PPP account '{}' not enabled: {why}",
+            client.escape_debug()
+        ),
+    }
 }
 
 /// Whether a PPPoE client's name and interface can be written to its peer file.
@@ -14898,7 +14921,7 @@ pub fn apply_vpn_and_ppp_from_snapshot(snap: &openros_sys::StateSnapshot) -> Res
         let def_rt = c.get("add-default-route").map(String::as_str) != Some("no");
         let peer_dns = c.get("use-peer-dns").map(String::as_str) != Some("no");
         if !user.is_empty() {
-            chap.push_str(&ppp_secret_line(user, "*", pass, "*"));
+            push_ppp_account(&mut chap, user, "*", pass, "*");
         }
         let mut peer_cfg = pppoe_peer_header(c);
         if def_rt {
@@ -14956,7 +14979,7 @@ pub fn apply_vpn_and_ppp_from_snapshot(snap: &openros_sys::StateSnapshot) -> Res
             } else {
                 "*"
             };
-            chap.push_str(&ppp_secret_line(u, server_col, p, ip_col));
+            push_ppp_account(&mut chap, u, server_col, p, ip_col);
         }
     }
     let _ = std::fs::write("/run/openros-chap-secrets", &chap);
@@ -15373,7 +15396,7 @@ pub fn apply_vpn_and_ppp_from_snapshot(snap: &openros_sys::StateSnapshot) -> Res
             let u = s.get("name").map(String::as_str).unwrap_or("");
             let p = s.get("password").map(String::as_str).unwrap_or("");
             if !u.is_empty() {
-                ovpn_users.push_str(&format!("{u}:{p}\n"));
+                push_ovpn_user(&mut ovpn_users, u, p);
             }
         }
     }
@@ -17293,6 +17316,14 @@ mod tests {
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect()
+    }
+
+    #[test]
+    fn openvpn_logins_need_a_password() {
+        let mut users = String::new();
+        push_ovpn_user(&mut users, "tanpa", "");
+        push_ovpn_user(&mut users, "budi", "rahasia-uji");
+        assert_eq!(users, "budi:rahasia-uji\n");
     }
 
     /// Split a line the way pppd reads words: blanks separate, quotes group, `\` escapes.

@@ -11,6 +11,7 @@ use std::path::PathBuf;
 pub mod accel_ppp;
 pub mod asn_prefix;
 pub mod cloud_init;
+pub mod conn_limit;
 pub mod container;
 mod downloader;
 pub use downloader::{Mail, fetch_https, send_mail};

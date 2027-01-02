@@ -14361,6 +14361,12 @@ fn parse_qos_from_snapshot(
                         .and_then(|s| s.parse::<u8>().ok())
                         .unwrap_or(8)
                         .clamp(1, 8);
+                    let prio_down = r
+                        .get("priority")
+                        .and_then(|p| p.split('/').nth(1))
+                        .and_then(|s| s.parse::<u8>().ok())
+                        .map(|v| v.clamp(1, 8))
+                        .unwrap_or(0);
                     openros_qos::SimpleQueue {
                         name: r.get("name").cloned().unwrap_or_default(),
                         target: r.get("target").cloned().unwrap_or_default(),
@@ -14371,6 +14377,7 @@ fn parse_qos_from_snapshot(
                         burst_threshold: r.get("burst-threshold").cloned().unwrap_or_default(),
                         burst_time: r.get("burst-time").cloned().unwrap_or_default(),
                         priority: prio,
+                        priority_down: prio_down,
                         queue_type: r
                             .get("queue")
                             .cloned()
@@ -14422,6 +14429,7 @@ fn parse_qos_from_snapshot(
                     burst_threshold: String::new(),
                     burst_time: String::new(),
                     priority: 8,
+                    priority_down: 0,
                     queue_type: "default-small".into(),
                     disabled: false,
                 });

@@ -1640,6 +1640,9 @@ pub fn run_unified_daemon(
         );
     }
 
+    // Before the VPN servers that use it are configured.
+    engine.ensure_tls_certificate();
+
     engine.warn_unsafe_names();
 
     if let Some(notice) = openros_engine::cloud_init::take_cloud_key_notice() {
@@ -1759,6 +1762,11 @@ pub fn run_unified_daemon(
     });
     openros_daemons::romon::spawn_romon_listener(Arc::clone(&shared.romon_state));
 
+    shared
+        .engine
+        .lock()
+        .expect("engine mutex poisoned")
+        .warn_open_plaintext_management();
     let webfig_tls = load_webfig_tls();
 
     let rt = tokio::runtime::Builder::new_multi_thread()

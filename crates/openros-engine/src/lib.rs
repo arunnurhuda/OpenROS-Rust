@@ -131,6 +131,7 @@ impl<B: SystemBackend> Engine<B> {
             revision: 1,
         };
         e.backend.set_default_firewall_pending(true);
+        e.backend.set_management_tls_only(true);
         e.record_log("system,info", "OpenROS-Rust engine initialized");
         e
     }
@@ -157,6 +158,7 @@ impl<B: SystemBackend> Engine<B> {
         };
         if !restored {
             e.backend.set_default_firewall_pending(true);
+            e.backend.set_management_tls_only(true);
         }
         if restored {
             e.record_log(
@@ -175,6 +177,46 @@ impl<B: SystemBackend> Engine<B> {
     /// Whether this is a new or reset router whose default firewall is not installed yet.
     pub fn default_firewall_pending(&self) -> bool {
         self.backend.snapshot().default_firewall_pending
+    }
+
+    /// Whether `www` and `api` refuse the network until a service address is set.
+    pub fn management_tls_only(&self) -> bool {
+        self.backend.snapshot().management_tls_only
+    }
+
+    /// Give this router its own HTTPS key when it has none. Boot goes on if that fails.
+    pub fn ensure_tls_certificate(&mut self) {
+        if !std::path::Path::new("/rw").is_dir() {
+            return;
+        }
+        let dir = std::path::Path::new(DEVICE_TLS_DIR);
+        if let Err(e) = make_self_signed(dir) {
+            self.record_log(
+                "system,error",
+                format!("no HTTPS certificate could be made ({e}); www-ssl and api-ssl may be off"),
+            );
+        }
+    }
+
+    /// Tell the log about plaintext management that an older configuration leaves open.
+    pub fn warn_open_plaintext_management(&mut self) {
+        if self.management_tls_only() {
+            return;
+        }
+        for row in self.backend.list_generic("ip/service") {
+            let name = row.get("name").map(String::as_str).unwrap_or("");
+            if matches!(name, "www" | "api")
+                && row.get("disabled").map(String::as_str) != Some("yes")
+                && row.get("address").is_some_and(|a| a.trim() == "0.0.0.0/0")
+            {
+                self.record_log(
+                    "system,warning",
+                    format!(
+                        "service {name} accepts unencrypted logins from any address; use {name}-ssl, or set /ip service {name} address="
+                    ),
+                );
+            }
+        }
     }
 
     /// Drop the marker so the default firewall is not installed again.
@@ -5359,6 +5401,7 @@ impl<B: SystemBackend> Engine<B> {
                 let mut fresh = openros_sys::MockBackend::new().snapshot();
                 fresh.identity = "OpenROS".into();
                 fresh.default_firewall_pending = true;
+                fresh.management_tls_only = true;
                 fresh.interfaces = self.backend.list_interfaces();
                 let fresh = cloud_init::with_default_firewall(fresh)?;
                 self.backend.restore(fresh)?;
@@ -17157,35 +17200,106 @@ pub fn service_allows_peer(
 }
 
 /// Operator opt-in for plaintext management listeners on non-loopback networks:
-/// `OPENROS_ALLOW_INSECURE_LAN=1`, the persistent `allow-insecure-lan` marker, or the
-/// one-boot `bootstrap-open` marker created by the init script while no config is saved yet.
-pub fn insecure_lan_allowed() -> bool {
+/// `OPENROS_ALLOW_INSECURE_LAN=1` or the persistent `allow-insecure-lan` marker. The one-boot
+/// `bootstrap-open` marker of the init script only counts for older configurations.
+pub fn insecure_lan_allowed(tls_only: bool) -> bool {
     std::env::var("OPENROS_ALLOW_INSECURE_LAN").as_deref() == Ok("1")
-        || [
-            "/rw/etc/openros/allow-insecure-lan",
-            "/rw/etc/openros/bootstrap-open",
-        ]
-        .iter()
-        .any(|p| std::path::Path::new(p).exists())
+        || std::path::Path::new("/rw/etc/openros/allow-insecure-lan").exists()
+        || (!tls_only && std::path::Path::new("/rw/etc/openros/bootstrap-open").exists())
 }
 
-/// Plaintext (non-TLS) management listener gate. Non-loopback peers are refused unless the
-/// operator opted in (`insecure_lan_allowed`) or explicitly scoped the service with a
-/// non-empty `/ip service <name> address=` whitelist (which `service_allows_peer` already matched).
+/// Gate for the unencrypted `www` and `api` listeners (WinBox encrypts its own sessions).
+/// Non-loopback peers need an opt-in or a `/ip service <name> address=` list, which
+/// `service_allows_peer` has already matched. With `tls_only` (new or reset router) the
+/// factory value `0.0.0.0/0` is not such a list.
 pub fn plaintext_lan_allowed(
     services: &[BTreeMap<String, String>],
     service_name: &str,
     peer: std::net::IpAddr,
+    tls_only: bool,
 ) -> bool {
-    if peer.is_loopback() || insecure_lan_allowed() {
+    if peer.is_loopback() || insecure_lan_allowed(tls_only) {
         return true;
     }
     services
         .iter()
         .find(|r| r.get("name").map(String::as_str) == Some(service_name))
         .and_then(|r| r.get("address"))
-        .map(|a| !a.trim().is_empty())
-        .unwrap_or(false)
+        .map(|a| a.trim())
+        .is_some_and(|a| !a.is_empty() && !(tls_only && a == "0.0.0.0/0"))
+}
+
+/// Where a router keeps the certificate and key made for it, or installed by its administrator.
+const DEVICE_TLS_DIR: &str = "/rw/etc/openros";
+
+/// Write `webfig.crt` and `webfig.key` into `dir` unless either is already there: what is there
+/// may be the administrator's and is never replaced. A key shipped inside an image lives in
+/// `/etc/openros` and does not count.
+fn make_self_signed(dir: &std::path::Path) -> Result<(), String> {
+    let (cert, key) = (dir.join("webfig.crt"), dir.join("webfig.key"));
+    let (new_cert, new_key) = (dir.join("webfig.crt.new"), dir.join("webfig.key.new"));
+    let present = |p: &std::path::Path| std::fs::symlink_metadata(p).is_ok();
+    // Power was lost between the two renames of an earlier start.
+    if present(&key) && !present(&cert) && present(&new_cert) {
+        return std::fs::rename(&new_cert, &cert).map_err(|e| e.to_string());
+    }
+    if present(&cert) || present(&key) {
+        return Ok(());
+    }
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_file(&new_cert);
+    let _ = std::fs::remove_file(&new_key);
+    // The key file exists with its final mode before openssl writes into it.
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(&new_key).map_err(|e| e.to_string())?;
+
+    // No config file (not every image has one), and a lifetime long enough that a clock still
+    // at its epoch on first boot gives a certificate that is valid once the time is set.
+    let mut child = std::process::Command::new("openssl")
+        .env("OPENSSL_CONF", "/dev/null")
+        .args([
+            "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "36500",
+        ])
+        .args(["-subj", "/CN=OpenROS-Rust"])
+        .args(["-addext", "basicConstraints=critical,CA:TRUE"])
+        .arg("-keyout")
+        .arg(&new_key)
+        .arg("-out")
+        .arg(&new_cert)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| format!("openssl: {e}"))?;
+    let mut waited = 0;
+    let status = loop {
+        match child.try_wait().map_err(|e| e.to_string())? {
+            Some(status) => break status,
+            None if waited >= 600 => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("openssl did not finish".into());
+            }
+            None => std::thread::sleep(std::time::Duration::from_millis(100)),
+        }
+        waited += 1;
+    };
+    if !status.success() {
+        let _ = std::fs::remove_file(&new_cert);
+        let _ = std::fs::remove_file(&new_key);
+        return Err(format!("openssl: {status}"));
+    }
+    // On disk before they get their names: after a power cut an empty file would count as there.
+    for path in [&new_key, &new_cert] {
+        std::fs::File::open(path)
+            .and_then(|f| f.sync_all())
+            .map_err(|e| e.to_string())?;
+    }
+    std::fs::rename(&new_key, &key).map_err(|e| e.to_string())?;
+    std::fs::rename(&new_cert, &cert).map_err(|e| e.to_string())
 }
 
 pub fn protect_user_credentials(username: &str, fields: &mut BTreeMap<String, String>) {
@@ -17356,6 +17470,29 @@ mod tests {
             words.push(word);
         }
         words
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn device_certificate_is_private_and_never_replaces_one_already_there() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("openros-own-tls-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        make_self_signed(&dir).unwrap();
+        let key = dir.join("webfig.key");
+        let mode = std::fs::metadata(&key).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        let first = std::fs::read(&key).unwrap();
+        make_self_signed(&dir).unwrap();
+        assert_eq!(std::fs::read(&key).unwrap(), first);
+
+        // An administrator's certificate waiting for its key stays as it is.
+        std::fs::remove_file(&key).unwrap();
+        std::fs::write(dir.join("webfig.crt"), "mine").unwrap();
+        make_self_signed(&dir).unwrap();
+        assert!(!key.exists());
+        assert_eq!(std::fs::read(dir.join("webfig.crt")).unwrap(), b"mine");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -17551,6 +17688,31 @@ mod tests {
             help.contains("print, find, clear, refresh, resend"),
             "{help}"
         );
+    }
+
+    #[test]
+    fn factory_service_address_opens_plaintext_only_on_older_configurations() {
+        let peer: std::net::IpAddr = "192.0.2.9".parse().unwrap();
+        let row = |address: &str| {
+            vec![BTreeMap::from([
+                ("name".to_string(), "www".to_string()),
+                ("address".to_string(), address.to_string()),
+            ])]
+        };
+        assert!(Engine::new(MockBackend::new()).management_tls_only());
+        assert!(!plaintext_lan_allowed(&row("0.0.0.0/0"), "www", peer, true));
+        assert!(plaintext_lan_allowed(
+            &row("192.0.2.0/24"),
+            "www",
+            peer,
+            true
+        ));
+        assert!(plaintext_lan_allowed(&row("0.0.0.0/0"), "www", peer, false));
+        let old = serde_json::to_value(openros_sys::MockBackend::new().snapshot()).unwrap();
+        let mut old = old.as_object().unwrap().clone();
+        old.remove("management_tls_only");
+        let old: openros_sys::StateSnapshot = serde_json::from_value(old.into()).unwrap();
+        assert!(!old.management_tls_only);
     }
 
     #[test]

@@ -620,6 +620,8 @@ See **[ROADMAP.md](ROADMAP.md)** for the full development roadmap from `v0.9.x` 
 - **Website**: https://dionipe.github.io/OpenROS-Rust
 - **Dokumentasi / User Guide (Web)**: https://dionipe.github.io/OpenROS-Rust/docs.html
 - **Roadmap**: [ROADMAP.md](ROADMAP.md) ([Web](https://dionipe.github.io/OpenROS-Rust/docs.html#roadmap))
+- **Release, Channel & LTS Policy**: [RELEASE_POLICY.md](RELEASE_POLICY.md)
+- **Security Policy**: [SECURITY.md](SECURITY.md)
 - **User Guide (Markdown)**: [docs/USER_GUIDE.md](docs/USER_GUIDE.md)
 - **Development Plan**: [docs/PLAN.md](docs/PLAN.md) (Fase 0 – Fase 6)
 

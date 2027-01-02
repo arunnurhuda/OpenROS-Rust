@@ -60,8 +60,8 @@ This document tracks the high-level milestones and planned changes for **OpenROS
   - Verified seamless in-place upgrade & rollback from `v0.9.x` (including `routeros` → `openros` package alias).
   - Published reproducible **bare-metal benchmarks** (throughput Gbps, Mpps, CPS, and concurrent NAT sessions).
 - [ ] **Release Channels & LTS Policy**:
-  - Formalize `stable` (LTS) vs `testing` package channels in `/system package update`.
-  - Define the `v1.0.x` LTS security backport window, automated QEMU & container CI regression suite, and continuous CycloneDX SBOM, CVE, and CISA KEV tracking on every release.
+  - Formalize `long-term` (LTS), `stable`, `testing`, and `development` release channels and branch separation (`main`, `release/X.Y`, `lts/X.Y`) — see **[RELEASE_POLICY.md](RELEASE_POLICY.md)**.
+  - Enforce the `v1.0.x` LTS security backport window (18 months Active + 6 months Security-Only), signed `channels.json` resolution in `/system package update`, automated QEMU & container CI regression suite, and continuous CycloneDX SBOM, CVE, and CISA KEV tracking on every release.
 
 ---
 

@@ -10,7 +10,9 @@ This document tracks the high-level milestones and planned changes for **OpenROS
 - [x] **Post-`v0.9.0` Hardening & Parity (`main` / upcoming `v0.9.1`)**:
   - Linux `7.3.11` LTS kernel with pinned SHA-256 verification and automatic one-time post-upgrade kernel reboot & rollback restore.
   - Multi-arch Docker (`amd64` / `arm64`) & hardened Compose defaults.
-  - DNS static multi-record & `86400s` default TTL, IPv6 mangle mark actions/matchers, firewall mangle `passthrough=no` & `change-ttl`, modify-only routing filter fallthrough, and distinct VRF routing table ID allocation.
+  - **Routing & Policy Parity**: ECMP multipath (`gateway=gw1,gw2`), recursive `scope`/`target-scope` lookup, `check-gateway=ping|arp` health probes (`#159`), ASN address-list fetch clients (`RIPEstat`, `ipctl`, `asn.ipinfo.app`, `#162`), modify-only routing filter fallthrough, and distinct VRF routing table ID allocation.
+  - **Firewall & DNS Parity**: DNS static multi-record & `86400s` default TTL, IPv6 mangle mark actions/matchers, and firewall mangle `passthrough=no` & `change-ttl`.
+  - **Cloud & Hypervisor NIC Drivers**: Built-in **AWS EC2 Nitro ENA** (`CONFIG_ENA_ETHERNET=y`, `#169`) and **VirtualBox PCnet32** (`#167`) kernel driver support.
   - Per-source connection limits, pre-login timeouts, streaming REST file uploads, per-router unique HTTPS keys, and IPv6/VLAN/PPPoE WAN drop hardening.
   - **CGNAT PBA Foundation (P0)**: Honest auto-apply & rollback on profile mutation, typed `/ip pool` boot replay fix, strict pool/interface/block-size validation, router-IP exclusion from private pools, explicit overflow drop + counter/log, apply audit logging, and `/ip firewall cgnat-pba` CLI menu.
 - [ ] **Remaining `v0.9.x` Stabilization**: Close out pending community PRs, expand automated QEMU smoke tests, and cut stabilized `v0.9.x` maintenance releases.
@@ -23,8 +25,9 @@ This document tracks the high-level milestones and planned changes for **OpenROS
 - [ ] Rename the root base system bundle in `System → Packages` (WinBox 4, WebFig, CLI `/system package`, REST API) and `manifest.env` (`NAME=openros`) from `routeros` to **`openros`** (`openros` → `dhcp`, `ppp`, `routing`, `security`, `snmp`, `system`) so there is no naming overlap with MikroTik RouterOS.
 - [ ] Keep a backward-compatible alias for legacy `NAME=routeros` packages (`<= v0.9.x`) so in-place upgrades and downgrades remain seamless.
 
-### 2. Multi-Architecture & Bare-Metal Hardware Support
+### 2. Multi-Architecture, Bare-Metal Hardware & Cloud-Native Images
 - [ ] Official pre-built `aarch64` appliance images (ISO, `.qcow2`, signed `.orospkg`) alongside `x86_64`.
+- [ ] **Cloud-Native Images**: Official **GPT + UEFI** cloud images (`.raw` / `.qcow2` / `.vhd`), **AWS IMDSv2 / `cloud-init`** first-boot provisioning, and built-in cloud NIC drivers (**AWS ENA**, **GCP gVNIC**, **Azure Hyper-V `hv_netvsc`**).
 - [ ] Expanded hardware compatibility testing across 10G/25G SFP+/SFP28 NICs, 4G/5G WWAN modems, and fanless x86/ARM router boards.
 
 ### 3. Routing, CGNAT (DANOS-Model), VPN & Data-Plane Maturity
@@ -37,13 +40,28 @@ This document tracks the high-level milestones and planned changes for **OpenROS
 - [ ] Hardware-verified eBPF/XDP FastTrack benchmarks and zero-downtime reload improvements.
 - [ ] Modern VPN ecosystem connectors (WireGuard, strongSwan IPsec, OpenVPN, and Tailscale integration).
 
-### 4. Companion Ecosystem Integration
+### 4. Router High Availability (HA)
+- [ ] **VRRP + Active/Standby Control-Plane Sync**: Automated configuration replication between primary and standby routers across interfaces, firewall rules, routing policies, and PPPoE/DHCP state.
+- [ ] **Stateful Failover (`conntrack` Sync)**: Real-time NAT and firewall connection-tracking state synchronization so active TCP/UDP/VPN sessions survive node failover without interruption.
+
+### 5. Observability, Telemetry & Companion Ecosystem
+- [ ] **Native Observability & Telemetry**: Built-in **Prometheus / OpenMetrics** exporter (`/metrics`), encrypted remote **Syslog over TLS (RFC 5425)**, and **IPFIX post-NAT** export (IE 225–228) for Grafana, SIEM, and carrier compliance logging.
 - [ ] Tighter integration with **[OpenROS-Desk](https://github.com/dionipe/OpenROS-Desk)** (pure-Rust desktop management client with MNDP discovery and TLS fingerprint pinning).
 - [ ] Public release & native integration of **OpenROS-NDR** (standalone Rust NetFlow v5/v9/IPFIX threat detection, 1-click Firewall SOAR, and BIRD 3 BGP RTBH `/32`).
 
-### 5. Long-Term Support & Continuous Assurance
-- [ ] Automated QEMU & container end-to-end regression suite in CI.
-- [ ] Continuous CycloneDX SBOM, CVE, and CISA KEV tracking on every release.
+### 6. Automation & Infrastructure as Code (IaC)
+- [ ] Publish an official **OpenAPI 3.1 / Swagger** specification for the OpenROS REST API (`/rest/...`) with versioned schemas and interactive documentation.
+- [ ] Official compatibility testing & reference playbooks for **Ansible** and **Terraform** (`terraform-routeros` provider) for repeatable GitOps network provisioning.
+
+### 7. `v1.0.0 LTS` Exit Criteria & Support Policy
+- [ ] **Release Exit Criteria**:
+  - Zero open **P0/P1** security or stability issues.
+  - **72-hour bare-metal soak test** passing under sustained BGP full-table, PPPoE concentrator, and CGNAT workloads with zero memory leaks or daemon crashes.
+  - Verified seamless in-place upgrade & rollback from `v0.9.x` (including `routeros` → `openros` package alias).
+  - Published reproducible **bare-metal benchmarks** (throughput Gbps, Mpps, CPS, and concurrent NAT sessions).
+- [ ] **Release Channels & LTS Policy**:
+  - Formalize `stable` (LTS) vs `testing` package channels in `/system package update`.
+  - Define the `v1.0.x` LTS security backport window, automated QEMU & container CI regression suite, and continuous CycloneDX SBOM, CVE, and CISA KEV tracking on every release.
 
 ---
 

@@ -1927,14 +1927,18 @@ sudo bash image/build-all-extra-pkgs.sh</code></pre>
         <h3>Seri v0.9.x (Stabilisasi &amp; Security Baseline)</h3>
         <ul>
           <li>Upgrade kernel ke <strong>Linux 7.3.11 LTS</strong> dengan verifikasi SHA-256 dan auto-reboot/rollback kernel pasca-upgrade.</li>
-          <li>Dukungan Docker multi-arch (<code>amd64</code>/<code>arm64</code>), paritas DNS/IPv6 mangle/VRF/routing filter, dan penyelesaian antrean PR komunitas.</li>
+          <li><strong>Routing &amp; Kebijakan:</strong> ECMP multipath, recursive <code>scope</code>/<code>target-scope</code>, <code>check-gateway=ping|arp</code>, ASN address-list fetch (<code>RIPEstat</code>, <code>ipctl</code>, <code>asn.ipinfo.app</code>), serta paritas DNS/IPv6 mangle/VRF/routing filter.</li>
+          <li><strong>Cloud/Hypervisor NIC &amp; CGNAT P0:</strong> Driver built-in <strong>AWS EC2 Nitro ENA</strong> &amp; <strong>VirtualBox PCnet32</strong>, Docker multi-arch (<code>amd64</code>/<code>arm64</code>), serta fondasi CGNAT PBA (auto-apply + rollback, validasi ketat, overflow drop/log, dan menu CLI <code>/ip firewall cgnat-pba</code>).</li>
         </ul>
         <h3>Target v1.0.0 (Production LTS)</h3>
         <ul>
           <li><strong>Rename Package Tree Sistem (<code>routeros</code> &rarr; <code>openros</code>):</strong> Mengganti nama paket induk di <code>System &rarr; Packages</code> (WinBox 4, WebFig, CLI, REST) dan <code>manifest.env</code> menjadi <code>openros</code> agar tidak beririsan dengan merek MikroTik RouterOS, dengan alias <em>backward-compatible</em> untuk upgrade dari <code>&lt;= v0.9.x</code>.</li>
-          <li><strong>Multi-Arsitektur &amp; Hardware:</strong> Image rilis resmi <code>aarch64</code> berdampingan dengan <code>x86_64</code> serta perluasan validasi NIC 10G/25G dan modem 4G/5G WWAN.</li>
+          <li><strong>Multi-Arsitektur, Hardware &amp; Cloud-Native Images:</strong> Image resmi <code>aarch64</code> &amp; <code>x86_64</code>, image cloud <strong>GPT + UEFI</strong> dengan <strong>AWS IMDSv2 / <code>cloud-init</code></strong> dan driver NIC cloud (<strong>AWS ENA</strong>, <strong>GCP gVNIC</strong>, <strong>Azure <code>hv_netvsc</code></strong>), serta perluasan validasi NIC 10G/25G dan modem 4G/5G WWAN.</li>
           <li><strong>Routing, CGNAT (Model DANOS), VPN &amp; eBPF/XDP:</strong> CGNAT <em>routed public-pool</em> ala DANOS (tanpa pasang IP publik di interface uplink, <em>graceful draining</em>) + mode <em>Dynamic Port Block Allocation</em> dengan logging alloc/release &amp; kuota sesi, paritas penuh BIRD 3/FRR (MPLS/LDP/VRF), benchmark FastTrack eBPF/XDP di bare-metal, dan konektor VPN modern (termasuk Tailscale).</li>
-          <li><strong>Ekosistem Pendamping:</strong> Integrasi erat dengan <strong>OpenROS-Desk</strong> (klien manajemen desktop Rust) dan rilis publik <strong>OpenROS-NDR</strong> (deteksi ancaman NetFlow/IPFIX, Firewall SOAR &amp; BIRD 3 BGP RTBH).</li>
+          <li><strong>Router High Availability (HA):</strong> VRRP + sinkronisasi konfigurasi <em>Active/Standby</em> dan <em>stateful failover</em> via sinkronisasi <code>conntrack</code> agar sesi aktif tetap bertahan saat perpindahan node.</li>
+          <li><strong>Observabilitas, Telemetri &amp; Ekosistem Pendamping:</strong> Exporter <strong>Prometheus / OpenMetrics</strong> (<code>/metrics</code>), remote <strong>Syslog over TLS (RFC 5425)</strong>, ekspor <strong>IPFIX post-NAT (IE 225&ndash;228)</strong>, integrasi erat <strong>OpenROS-Desk</strong>, serta rilis publik <strong>OpenROS-NDR</strong> (NetFlow/IPFIX NDR, Firewall SOAR &amp; BIRD 3 BGP RTBH).</li>
+          <li><strong>Otomasi &amp; Infrastructure as Code (IaC):</strong> Spesifikasi resmi <strong>OpenAPI 3.1 / Swagger</strong> untuk REST API serta uji kompatibilitas <strong>Ansible</strong> dan <strong>Terraform</strong> (<code>terraform-routeros</code>).</li>
+          <li><strong>Kriteria Rilis &amp; Kebijakan LTS v1.0.0:</strong> 0 isu kritis P0/P1 terbuka, <em>72-hour bare-metal soak test</em> (BGP/PPPoE/CGNAT), upgrade mulus dari <code>v0.9.x</code>, publikasi benchmark bare-metal, kanal rilis <code>stable</code> vs <code>testing</code>, serta kebijakan <em>security backport</em> LTS dengan SBOM &amp; pemantauan CVE/CISA KEV.</li>
         </ul>
 
         <div class="doc-footer">

@@ -26,7 +26,8 @@ This document tracks the high-level milestones and planned changes for **OpenROS
 - [ ] Keep a backward-compatible alias for legacy `NAME=routeros` packages (`<= v0.9.x`) so in-place upgrades and downgrades remain seamless.
 
 ### 2. Multi-Architecture, Bare-Metal Hardware & Cloud-Native Images
-- [ ] Official pre-built `aarch64` appliance images (ISO, `.qcow2`, signed `.orospkg`) alongside `x86_64`.
+- [ ] **Armbian Native `.deb` (`arm64`)**: Official universal Debian/Armbian `.deb` package (`openros-rust_arm64.deb` + `systemd` service) so OpenROS-Rust runs natively on any Armbian-supported SBC/STB (Orange Pi, NanoPi R2S/R4S/R5S, Raspberry Pi, Amlogic/Rockchip boards) without per-board U-Boot/DTB fragmentation.
+- [ ] Official pre-built `aarch64` UEFI appliance images (ISO, `.qcow2`, signed `.orospkg`) alongside `x86_64`.
 - [ ] **Cloud-Native Images**: Official **GPT + UEFI** cloud images (`.raw` / `.qcow2` / `.vhd`), **AWS IMDSv2 / `cloud-init`** first-boot provisioning, and built-in cloud NIC drivers (**AWS ENA**, **GCP gVNIC**, **Azure Hyper-V `hv_netvsc`**).
 - [ ] Expanded hardware compatibility testing across 10G/25G SFP+/SFP28 NICs, 4G/5G WWAN modems, and fanless x86/ARM router boards.
 

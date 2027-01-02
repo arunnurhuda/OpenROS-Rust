@@ -1907,10 +1907,16 @@ impl<B: SystemBackend> Engine<B> {
                                 }
                             } else {
                                 let active_cnt = profs.iter().filter(|p| !p.disabled).count();
+                                let draining_cnt: usize = profs
+                                    .iter()
+                                    .filter(|p| {
+                                        !p.disabled && !p.drain_public_ips.trim().is_empty()
+                                    })
+                                    .count();
                                 self.record_log(
                                     "system,info",
                                     format!(
-                                        "CGNAT PBA {} ({active_cnt} active profile(s), action={v}, actor={actor})",
+                                        "CGNAT PBA {} ({active_cnt} active profile(s), draining_profiles={draining_cnt}, action={v}, actor={actor})",
                                         if is_live_backend {
                                             "applied to nftables"
                                         } else {

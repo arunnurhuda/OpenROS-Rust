@@ -951,11 +951,14 @@ const VIEWS = {
     title:'CGNAT — Deterministic PBA (IP Pool)', icon:'ip',
     tabs:[
       { id:'profiles', label:'PBA Profiles', endpoint:'/rest/generic/ip/firewall/cgnat-pba', cols:[
-        {k:'name',l:'Name'},{k:'private-pool',l:'Private Pool / CIDR'},{k:'public-pool',l:'Public IP Pool / CIDR'},{k:'out-interface',l:'Out Interface'},{k:'port-start',l:'Port Start'},{k:'port-end',l:'Port End'},{k:'block-size',l:'Block Size'},{k:'disabled',l:'Disabled'}
+        {k:'name',l:'Name'},{k:'private-pool',l:'Private Pool / CIDR'},{k:'public-pool',l:'Public IP Pool / CIDR'},{k:'public-pool-mode',l:'Pool Mode'},{k:'drain-public-ips',l:'Draining IPs'},{k:'out-interface',l:'Out Interface'},{k:'block-size',l:'Block Size'},{k:'disabled',l:'Disabled'}
       ], fields:[
         {k:'name',l:'Profile Name',req:true,def:'cgnat-isp1'},
         {k:'private-pool',l:'Private Pool / CIDR (or /ip pool name)',req:true,def:'100.64.0.0/24',placeholder:'100.64.0.0/22 or pool-cgnat-priv'},
         {k:'public-pool',l:'Public IP Pool / CIDR (or /ip pool name)',req:true,def:'203.0.113.1-203.0.113.4',placeholder:'203.0.113.0/28 or pool-public'},
+        {k:'public-pool-mode',l:'Public Pool Mode (DANOS)',type:'select',opts:['routed','on-link']},
+        {k:'drain-public-ips',l:'Graceful Drain Public IPs (optional)',def:'',placeholder:'e.g. 203.0.113.1 (drains existing sessions)'},
+        {k:'proxy-arp',l:'Proxy-ARP (on-link only)',type:'select',opts:['no','yes']},
         {k:'out-interface',l:'Out Interface (WAN)',def:'ether1'},
         {k:'port-start',l:'Port Start',def:'1024'},
         {k:'port-end',l:'Port End',def:'65535'},
@@ -3271,13 +3274,17 @@ async function renderCgnatLookup(){
         </h3>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;font-size:12px">
           <div><div style="color:var(--text-muted);font-size:11px">Private IPs</div><b>${p.total_private_ips}</b></div>
-          <div><div style="color:var(--text-muted);font-size:11px">Public IPs</div><b>${p.total_public_ips}</b></div>
+          <div><div style="color:var(--text-muted);font-size:11px">Public IPs (Active / Total)</div><b>${p.active_public_ips ?? p.total_public_ips} / ${p.total_public_ips}</b></div>
+          <div><div style="color:var(--text-muted);font-size:11px">Public Pool Mode</div><code>${esc(p.public_pool_mode || 'routed')}</code>${p.proxy_arp ? ' <span class="badge">proxy-arp</span>' : ''}</div>
+          <div><div style="color:var(--text-muted);font-size:11px">Port Utilization</div><b>${p.port_utilization_pct ?? 0}%</b></div>
           <div><div style="color:var(--text-muted);font-size:11px">Ports / Subscriber</div><b>${p.effective_block_size}</b> <span style="color:var(--text-muted)">(${p.configured_block_size ? 'fixed' : 'auto'})</span></div>
           <div><div style="color:var(--text-muted);font-size:11px">Subscribers / Public IP</div><b>${p.blocks_per_public_ip}</b></div>
           <div><div style="color:var(--text-muted);font-size:11px">Max Capacity</div><b>${p.max_subscribers}</b></div>
           <div><div style="color:var(--text-muted);font-size:11px">Port Window</div><code>${p.port_start}-${p.port_end}</code></div>
           <div><div style="color:var(--text-muted);font-size:11px">Out Interface</div><code>${esc(p.out_interface || 'any')}</code></div>
         </div>
+        ${(p.draining_public_ips && p.draining_public_ips.length) ? `<div style="margin-top:8px;font-size:12px;color:var(--warn,#d97706)"><b>Draining Public IPs (${p.draining_public_ips.length}):</b> <code>${esc(p.draining_public_ips.join(', '))}</code> &mdash; new allocations skipped; existing conntrack sessions drain gracefully.</div>` : ''}
+        ${p.routed_pool_warning ? `<div style="margin-top:6px;font-size:12px;color:var(--warn,#d97706)"><b>Routed Pool Hint:</b> ${esc(p.routed_pool_warning)}</div>` : ''}
       </div>`;
   }).join('') : `<div class="card"><div style="color:var(--text-muted);font-size:13px">Belum ada profil CGNAT PBA. Buka tab <b>PBA Profiles</b> &rarr; klik <b>+ New</b> untuk membuat profil berbasis <code>/ip pool</code>, CIDR, atau IP range.</div></div>`;
 

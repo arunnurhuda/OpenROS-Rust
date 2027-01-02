@@ -14,7 +14,7 @@ This document tracks the high-level milestones and planned changes for **OpenROS
   - **Firewall & DNS Parity**: DNS static multi-record & `86400s` default TTL, IPv6 mangle mark actions/matchers, and firewall mangle `passthrough=no` & `change-ttl`.
   - **Cloud & Hypervisor NIC Drivers**: Built-in **AWS EC2 Nitro ENA** (`CONFIG_ENA_ETHERNET=y`, `#169`) and **VirtualBox PCnet32** (`#167`) kernel driver support.
   - Per-source connection limits, pre-login timeouts, streaming REST file uploads, per-router unique HTTPS keys, and IPv6/VLAN/PPPoE WAN drop hardening.
-  - **CGNAT PBA Foundation (P0)**: Honest auto-apply & rollback on profile mutation, typed `/ip pool` boot replay fix, strict pool/interface/block-size validation, router-IP exclusion from private pools, explicit overflow drop + counter/log, apply audit logging, and `/ip firewall cgnat-pba` CLI menu.
+  - **CGNAT PBA Foundation (P0) & Routed Public-Pool (P1a)**: Honest auto-apply & rollback on profile mutation, typed `/ip pool` boot replay fix, strict validation, router-IP exclusion, explicit overflow drop + `ct state established,related` preservation, DANOS-style `public-pool-mode=routed|on-link` with `proxy-arp` guard, graceful `drain-public-ips` + `POST /rest/ip/cgnat/drain`, live pool utilization/health status, and `/ip firewall cgnat-pba` CLI menu.
 - [ ] **Remaining `v0.9.x` Stabilization**: Close out pending community PRs, expand automated QEMU smoke tests, and cut stabilized `v0.9.x` maintenance releases.
 
 ---

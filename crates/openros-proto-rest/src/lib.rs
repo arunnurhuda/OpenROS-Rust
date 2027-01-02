@@ -2110,6 +2110,123 @@ pub fn handle_http_request<B: SystemBackend + 'static>(
         };
     }
 
+    if menu_path == "ip/cgnat/drain" && req.method == "POST" {
+        let Ok(val) = serde_json::from_slice::<JsonValue>(&req.body) else {
+            return HttpResponse::json(
+                400,
+                "Bad Request",
+                &json!({"error": 400, "message": "invalid JSON body"}),
+            );
+        };
+        let profile_name = val
+            .get("profile")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let drain_ips = val
+            .get("drain_public_ips")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if profile_name.is_empty() {
+            return HttpResponse::json(
+                400,
+                "Bad Request",
+                &json!({"error": 400, "message": "profile is required"}),
+            );
+        }
+        let mut g = engine.lock().expect("engine mutex poisoned");
+        let rows = g
+            .backend()
+            .list_generic(openros_firewall::cgnat::CGNAT_PBA_TABLE);
+        let Some(target) = rows.iter().find(|r| {
+            r.get("name").map(String::as_str) == Some(profile_name.as_str())
+                || r.get(".id").map(String::as_str) == Some(profile_name.as_str())
+        }) else {
+            return HttpResponse::json(
+                404,
+                "Not Found",
+                &json!({"error": 404, "message": format!("CGNAT PBA profile '{profile_name}' not found")}),
+            );
+        };
+        let row_id = target.get(".id").cloned().unwrap_or_default();
+        let before = g.backend().snapshot();
+        let mut props = BTreeMap::new();
+        props.insert("drain-public-ips".into(), drain_ips.clone());
+        if let Err(e) =
+            g.backend_mut()
+                .set_generic(openros_firewall::cgnat::CGNAT_PBA_TABLE, &row_id, props)
+        {
+            return HttpResponse::json(400, "Bad Request", &json!({"error": 400, "message": e}));
+        }
+        let profs: Vec<openros_firewall::cgnat::CgnatPbaProfile> = g
+            .backend()
+            .list_generic(openros_firewall::cgnat::CGNAT_PBA_TABLE)
+            .iter()
+            .map(openros_firewall::cgnat::CgnatPbaProfile::from_row)
+            .collect();
+        let pools: BTreeMap<String, String> = g
+            .backend()
+            .list_pools()
+            .into_iter()
+            .map(|p| (p.name, p.ranges))
+            .collect();
+        let local_ips: Vec<std::net::Ipv4Addr> = g
+            .backend()
+            .list_addresses()
+            .into_iter()
+            .filter(|a| !a.disabled)
+            .filter_map(|a| {
+                a.address
+                    .split('/')
+                    .next()
+                    .and_then(|ip| ip.parse::<std::net::Ipv4Addr>().ok())
+            })
+            .collect();
+        let live = g.files_dir() == std::path::Path::new("/rw/files");
+        let res = openros_firewall::cgnat::validate_no_overlap_with_exclusions(
+            &profs, &pools, &local_ips,
+        )
+        .and_then(|()| {
+            openros_firewall::cgnat::apply_cgnat_pba_with_exclusions(
+                &profs, &pools, &local_ips, live,
+            )
+        });
+        return match res {
+            Ok(_) => {
+                let mode = if live { "applied" } else { "preview" };
+                g.record_log(
+                    "system,info",
+                    format!(
+                        "CGNAT PBA drain updated on '{profile_name}' by {actor} (drain-public-ips='{}', mode={mode})",
+                        if drain_ips.is_empty() { "none" } else { &drain_ips }
+                    ),
+                );
+                HttpResponse::json(
+                    200,
+                    "OK",
+                    &json!({
+                        "ok": true,
+                        "profile": profile_name,
+                        "drain_public_ips": drain_ips,
+                        "applied": live,
+                        "mode": mode,
+                    }),
+                )
+            }
+            Err(e) => {
+                let _ = g.backend_mut().restore(before);
+                g.record_log(
+                    "system,error",
+                    format!("CGNAT PBA drain rejected on '{profile_name}' by {actor}: {e}"),
+                );
+                HttpResponse::json(400, "Bad Request", &json!({"error": 400, "message": e}))
+            }
+        };
+    }
+
     if menu_path == "ip/cgnat/lookup" && req.method == "POST" {
         let Ok(val) = serde_json::from_slice::<JsonValue>(&req.body) else {
             return HttpResponse::json(

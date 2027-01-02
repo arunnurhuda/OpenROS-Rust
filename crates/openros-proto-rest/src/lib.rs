@@ -867,7 +867,13 @@ fn authorize_rest_request<B: SystemBackend>(
         Ok((canonical, stored_hash)) if openros_auth::verify_password(&pass, &stored_hash) => {
             Ok(canonical)
         }
-        _ => Err(()),
+        Ok(_) => Err(()),
+        Err(_) => {
+            if !pass.is_empty() {
+                openros_auth::dummy_verify_password(&pass);
+            }
+            Err(())
+        }
     };
     let actor = {
         let mut guard = auth.lock().expect("auth mutex poisoned");
@@ -3485,30 +3491,40 @@ where
                         .eq_ignore_ascii_case("authorization")
                         .then(|| v.trim().to_string())
                 });
-                let preauth_ok = auth_hdr.as_deref().and_then(decode_basic_auth).is_some_and(
-                    |(u, p)| {
-                        // OR-36: Verify password outside `AuthStore` mutex.
-                        let lookup = {
-                            let guard = auth.lock().expect("auth mutex poisoned");
-                            if guard.is_ip_locked(&peer_addr).is_some() {
-                                Err("locked".to_string())
-                            } else {
-                                guard.lookup_credentials(&u, &p, Policy::RestApi)
+                let preauth_ok =
+                    auth_hdr
+                        .as_deref()
+                        .and_then(decode_basic_auth)
+                        .is_some_and(|(u, p)| {
+                            // OR-36: Verify password outside `AuthStore` mutex.
+                            let lookup = {
+                                let guard = auth.lock().expect("auth mutex poisoned");
+                                if guard.is_ip_locked(&peer_addr).is_some() {
+                                    Err("locked".to_string())
+                                } else {
+                                    guard.lookup_credentials(&u, &p, Policy::RestApi)
+                                }
+                            };
+                            if matches!(&lookup, Err(e) if e == "locked") {
+                                return false;
                             }
-                        };
-                        if matches!(&lookup, Err(e) if e == "locked") {
-                            return false;
-                        }
-                        let ok = matches!(lookup, Ok((_, hash)) if openros_auth::verify_password(&p, &hash));
-                        // A guess refused here never reaches the normal login path.
-                        if !ok {
-                            auth.lock()
-                                .expect("auth mutex poisoned")
-                                .record_login_failure(&peer_addr);
-                        }
-                        ok
-                    },
-                );
+                            let ok = match lookup {
+                                Ok((_, hash)) => openros_auth::verify_password(&p, &hash),
+                                Err(_) => {
+                                    if !p.is_empty() {
+                                        openros_auth::dummy_verify_password(&p);
+                                    }
+                                    false
+                                }
+                            };
+                            // A guess refused here never reaches the normal login path.
+                            if !ok {
+                                auth.lock()
+                                    .expect("auth mutex poisoned")
+                                    .record_login_failure(&peer_addr);
+                            }
+                            ok
+                        });
                 if !preauth_ok {
                     let resp = HttpResponse::unauthorized();
                     let _ = stream.write_all(&resp.to_wire_bytes()).await;

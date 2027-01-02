@@ -371,6 +371,9 @@ fn process_sentence<B: SystemBackend>(
             }
             Err((record_fail, msg)) => {
                 if record_fail {
+                    if !pass.is_empty() {
+                        openros_auth::dummy_verify_password(pass);
+                    }
                     auth.lock()
                         .expect("auth mutex poisoned")
                         .record_login_failure(&state.peer_ip);
